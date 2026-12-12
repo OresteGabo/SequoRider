@@ -201,6 +201,12 @@ Current package namespace:
 dev.orestegabo.sequorider
 ```
 
+## Sequo design source
+
+The customer app is the reference for Rider's sign-in artwork, header, tab bar, card layouts, and grouped settings. Both apps use the same [design system source](../Sequo/shared/src/commonMain/kotlin/dev/orestegabo/sequo/design/SequoDesignSystem.kt). Rider's shared Compose screens and courier icons run on Android and iOS.
+
+Run `python3 scripts/mobile-design.py` from `sequo-api` to check the shared source across the mobile apps.
+
 ## Build Commands
 
 ## Current Rider API Boundaries
@@ -214,17 +220,19 @@ Implemented repository boundary:
 - `POST /api/delivery/missions/{missionId}/deliver` with `proofMetadata?`, `deliveryPin?`, and `idempotencyKey?`.
 - `POST /api/delivery/missions/{missionId}/relay-deposit` with `proofMetadata?` and `idempotencyKey?`.
 - `POST /api/delivery/missions/{missionId}/problem` with `reason` and `idempotencyKey?`.
-- `GET /api/delivery/missions/couriers/{courierId}/availability` exists, but the current API marks it admin-only.
+- `GET /api/rider/missions/availability` gives the signed-in rider their eligibility for new work and a reason code.
+- `GET /api/rider/missions/{missionId}` gives the current rider the storefront contact at merchant pickup and the recipient address and contact during home delivery. Rider uses the stored pin or location in the installed Maps app and offers copy as a fallback.
+- `POST /api/rider/missions/{missionId}/decline` takes the snapshot's `offerAttempt`. A shared offer is hidden for that rider, and a targeted offer returns to dispatch.
+- `POST /api/rider/missions/{missionId}/cancel` takes the accepted snapshot's `assignmentAttempt` and a reason. The rider can confirm the release with `GET /api/rider/missions/{missionId}/cancel?assignmentAttempt=…`.
+- Operations use `GET /api/delivery/missions/couriers/{courierId}/availability` and the dispatcher pause and resume actions.
 
-The app also keeps a `FakeRiderMissionRepository` for previews, offline development, and local demo mode.
+The app also keeps a `FakeRiderMissionRepository` for previews and offline development. Sign-in offers demo mode in `LOCAL_FIXTURE` builds.
 
 Missing or not mobile-ready for a complete rider UI:
 
-- A courier-owned availability endpoint for the signed-in rider. The current availability read route is admin-only.
-- Rich mission mobile detail fields: pickup merchant name/address, customer or relay drop-off display address, masked contact handles, package count/weight, SLA deadline, route distance/ETA, and navigation handoff data.
+- Verified street addresses and pins for merchant and SEQUO pickup locations, masked contact handles, package weight, SLA deadline and route distance.
 - Structured route stop list from the backend. Current mission snapshots expose lifecycle fields but not pickup/drop-off stop instructions.
 - Proof policy metadata describing whether PIN, photo, signature, relay identity, or other proof is required for each mission.
-- Courier offer rejection/timeout endpoints are not exposed as rider-mobile routes yet.
 
 Android debug build:
 

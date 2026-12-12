@@ -1,22 +1,27 @@
-# Sequo Rider MVP Status
+# Sequo Rider MVP status
 
-Source contract: `/Users/muhirwagabooreste/AndroidStudioProjects/SequoService/sequo-api/docs/contracts/contrat_mvp_sequo.tex`
+Reviewed on 11 December 2026 against the Rider journey in Annex A.4 of the signed MVP and the [operating rules for Rider](../README.md).
 
-This file tracks only contract-listed MVP scope for the rider app.
+## Verified on Android
 
-| Contract item | Status | Progress | Evidence | Remaining MVP work |
-| --- | --- | ---: | --- | --- |
-| Rider login/account context | In progress | 55% | App shell and network/core scaffolding | Complete role guard and `/api/auth/me` display. |
-| Rider receives or accepts missions | In progress | 65% | Mission docs, recent API client/repository wiring | Verify against rider-scoped mission endpoints and real tokens. |
-| Rider picks up from merchant/SEQUO/relay | In progress | 50% | Delivery and route docs plus partial UI | Complete pickup action flow and endpoint calls. |
-| Rider delivers to customer or deposits at relay | In progress | 45% | Delivery/relay domains and app docs | Complete delivery/deposit validation UI. |
-| Rider validates delivery steps in app | In progress | 45% | Backend delivery/PIN services | Wire proof/check steps in UI without raw errors. |
-| Rider sees independent courier pay calculation | In progress | 30% | `PAYOUT_STRUCTURE.md`, settlement domain | Add rider payout visibility API and app screen wiring. |
-| Salaried courier exclusion from freelancer pay | In progress | 60% | API settlement/delivery workforce models | Ensure rider UI distinguishes non-payable salaried records. |
-| Notifications for rider missions | In progress | 55% | Notification domain exists | Confirm app-family registration and UI states. |
+The `androidApp` run configuration built in Android Studio. Gradle also built the debug APK and the unsigned release bundle, ran 40 Android host tests, and compiled the shared code for the iOS simulator. Xcode built the unsigned iOS simulator app. The acceptance helper passed its 10 Python tests.
 
-Recommended verification:
+The Android emulator ran a separate `LOCAL_FIXTURE` app against an isolated Sequo API and PostgreSQL database.
 
-```bash
-./gradlew :androidApp:compileDebugKotlin
-```
+| Rider activity | Local evidence |
+| --- | --- |
+| Sign in and resume work | Signed in with a scoped rider account and restored the session on relaunch. Host tests exercise session renewal, concurrent reads, account changes and explicit retry of rejected writes. |
+| Receive and accept a mission | A newly offered mission appeared while the app was open without tapping Refresh. The rider accepted it and opened its route. |
+| Confirm pickup | The app blocked an empty custody note and the server recorded pickup after a note was entered. |
+| Deliver to the customer | The server rejected a wrong PIN and kept custody with the rider. The correct PIN completed the delivery, which appeared in history. |
+| Deposit at a relay | The rider reported an unavailable recipient. Operations rerouted the test parcel to a relay, where the rider confirmed deposit with the storage-slot code. |
+| See recorded pay | The API recorded one credit for the completed independent delivery. Rider displayed server-recorded earnings. The salaried test account showed zero per-delivery pay and explained that salary is handled separately. |
+
+## Field readiness
+
+- Validate normal sign-in and the direct and relay journeys on an authorized staging environment with the actual rider, dispatcher and relay roles. Exercise SEQUO and relay pickup sources with the corresponding operational accounts.
+- Sign the Android release with the approved distribution key and verify the installed release on an actual rider device. iOS distribution and physical-device acceptance still require the appropriate Apple signing setup.
+- Foreground polling brings new missions into the inbox while the app is open. Background push delivery requires a configured provider, device registration and a phone test. The app’s account view has no server-backed rider availability or capacity controls.
+- Relay codes are entered manually. Physical locker operation and relay-operator collection require an on-site test. Recorded rider earnings are available independently of provider transfers.
+
+[Acceptance build and isolated environment instructions](../ACCEPTANCE_BUILD.md)
