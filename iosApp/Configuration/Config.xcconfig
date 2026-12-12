@@ -1,7 +1,8 @@
-TEAM_ID=
+DEVELOPMENT_TEAM =
+#include? "Signing.local.xcconfig"
 
 PRODUCT_NAME=SequoRider
-PRODUCT_BUNDLE_IDENTIFIER=dev.orestegabo.sequorider.SequoRider$(TEAM_ID)
+PRODUCT_BUNDLE_IDENTIFIER=dev.orestegabo.sequorider.SequoRider
 
 CURRENT_PROJECT_VERSION=1
 MARKETING_VERSION=1.0

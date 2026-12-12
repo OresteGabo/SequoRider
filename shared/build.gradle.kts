@@ -27,6 +27,9 @@ require(sequoTarget.host != null && sequoTarget.rawUserInfo == null && sequoTarg
 val sequoLocalHost = sequoTarget.host.lowercase() in setOf("localhost", "127.0.0.1", "10.0.2.2", "[::1]", "::1")
 require(if (sequoEnvironment == "LOCAL_FIXTURE") sequoLocalHost && sequoTarget.scheme in setOf("http", "https")
     else sequoTarget.scheme == "https" && !sequoLocalHost) { "LOCAL_FIXTURE requires a loopback/emulator target; other environments require nonlocal HTTPS." }
+require(sequoEnvironment != "STAGING" || sequoTarget.host.lowercase().trimEnd('.') != "api.sequoservice.com") {
+    "STAGING requires an API origin separate from production."
+}
 val generateSequoBuildConfig = tasks.register("generateSequoBuildConfig") {
     val apiBaseUrl = sequoApiBaseUrl
     val releaseId = sequoReleaseId

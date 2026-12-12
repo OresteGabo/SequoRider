@@ -81,6 +81,34 @@ def validate_development_signing(reference, platform, environment):
     return DevelopmentSigning(identity, team)
 
 
+def ios_staging_google_configuration(info, ios_client, web_client):
+    """Use a separate Google project for a staging app, or leave its sign-in unavailable."""
+    normal_client = info.pop("GIDClientID", None)
+    normal_server = info.pop("GIDServerClientID", None)
+    url_types = []
+    for item in info.get("CFBundleURLTypes", []):
+        schemes = [scheme for scheme in item.get("CFBundleURLSchemes", [])
+                   if not scheme.startswith("com.googleusercontent.apps.")]
+        if schemes:
+            url_types.append({**item, "CFBundleURLSchemes": schemes})
+    info["CFBundleURLTypes"] = url_types
+    if not ios_client and not web_client:
+        return False
+    valid_id = re.compile(r"[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com\Z")
+    if not valid_id.fullmatch(ios_client) or not valid_id.fullmatch(web_client):
+        raise ValueError("Set both staging Google client IDs to valid iOS and Web client IDs.")
+    if (ios_client == web_client or ios_client in (normal_client, normal_server) or
+            web_client in (normal_client, normal_server) or
+            ios_client.partition("-")[0] != web_client.partition("-")[0]):
+        raise ValueError("Use distinct iOS and Web client IDs from the same staging Google project.")
+    if normal_client and ios_client.partition("-")[0] == normal_client.partition("-")[0]:
+        raise ValueError("The staging Google clients must use their own project.")
+    info["GIDClientID"] = ios_client
+    info["GIDServerClientID"] = web_client
+    url_types.append({"CFBundleURLSchemes": [".".join(reversed(ios_client.split(".")))]})
+    return True
+
+
 def app_payload_metadata(artifact):
     """Hash every contained file and relative symlink; do not follow external links."""
     artifact = Path(artifact).resolve()

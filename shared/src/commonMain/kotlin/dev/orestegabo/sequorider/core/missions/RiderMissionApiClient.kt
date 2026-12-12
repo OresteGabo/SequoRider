@@ -1,15 +1,25 @@
 package dev.orestegabo.sequorider.core.missions
 
 import dev.orestegabo.sequorider.core.network.NetworkConfig
-import dev.orestegabo.sequorider.model.CourierAvailabilityState
-import dev.orestegabo.sequorider.model.CourierAvailabilityStatus
+import dev.orestegabo.sequorider.core.network.RiderRequestSession
+import dev.orestegabo.sequorider.core.network.withRiderSession
 import dev.orestegabo.sequorider.model.DropoffStop
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionServiceType
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.PickupStop
 import dev.orestegabo.sequorider.model.ProofRequirement
+import dev.orestegabo.sequorider.model.RiderConsolidationReceipt
+import dev.orestegabo.sequorider.model.RiderIncident
+import dev.orestegabo.sequorider.model.RiderIncidentAction
+import dev.orestegabo.sequorider.model.RiderParcelHolder
+import dev.orestegabo.sequorider.model.RiderProblemReason
+import dev.orestegabo.sequorider.model.RiderProblemReceipt
+import dev.orestegabo.sequorider.model.RiderProblemReport
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.model.RiderStopLocation
+import dev.orestegabo.sequorider.model.RiderWorkAvailability
+import dev.orestegabo.sequorider.model.RiderWorkBlockReason
 import dev.orestegabo.sequorider.model.RouteStop
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -26,6 +36,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -35,17 +46,23 @@ class RiderMissionApiClient(
     private val accessTokenProvider: () -> String?,
     private val httpClient: HttpClient = createMissionHttpClient(),
 ) {
+    internal constructor(session: RiderRequestSession) : this(
+        accessTokenProvider = { null },
+        httpClient = createMissionHttpClient().withRiderSession(session),
+    )
+
     suspend fun listMissions(courierId: String? = null, status: MissionStatus? = null): List<RiderMission> =
         httpClient.get(apiUrl("rider/missions")) {
             bearer()
+            url { parameters.append("summary", "true") }
         }.body<List<DeliveryMissionDto>>()
             .map { it.toModel() }
             .filter { status == null || it.status == status }
 
-    suspend fun getMission(missionId: String): RiderMission =
+    suspend fun getMission(missionId: String, includeRecipientDetails: Boolean = true): RiderMission =
         httpClient.get(apiUrl("rider/missions/$missionId")) {
             bearer()
-        }.body<DeliveryMissionDto>().toModel()
+        }.body<DeliveryMissionDto>().toModel(includeRecipientDetails = includeRecipientDetails)
 
     suspend fun acceptMission(missionId: String): RiderMission =
         httpClient.post(apiUrl("rider/missions/$missionId/accept")) {
@@ -53,11 +70,65 @@ class RiderMissionApiClient(
             accept(ContentType.Application.Json)
         }.body<DeliveryMissionDto>().toModel()
 
+    suspend fun declineOffer(missionId: String, offerAttempt: Long) {
+        require(offerAttempt > 0) { "An offer attempt is required to decline." }
+        httpClient.post(apiUrl("rider/missions/$missionId/decline")) {
+            bearer()
+            contentType(ContentType.Application.Json)
+            setBody(DeclineOfferRequest(offerAttempt))
+        }
+    }
+
+    suspend fun cancelAssignment(missionId: String, assignmentAttempt: Long, reason: String) {
+        require(assignmentAttempt >= 0)
+        val normalizedReason = reason.splitToSequence('\n', '\r', '\t')
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .joinToString(" ")
+        require(normalizedReason.isNotEmpty())
+        val response = httpClient.post(apiUrl("rider/missions/$missionId/cancel")) {
+            bearer()
+            contentType(ContentType.Application.Json)
+            setBody(CancelAssignmentRequest(normalizedReason, assignmentAttempt))
+        }
+        check(response.status == HttpStatusCode.NoContent)
+    }
+
+    suspend fun hasCancellationReceipt(missionId: String, assignmentAttempt: Long): Boolean {
+        require(assignmentAttempt >= 0)
+        return try {
+            val response = httpClient.get(apiUrl("rider/missions/$missionId/cancel")) {
+                bearer()
+                url { parameters.append("assignmentAttempt", assignmentAttempt.toString()) }
+            }
+            response.status == HttpStatusCode.NoContent
+        } catch (error: RiderMissionApiException) {
+            if (error.statusCode == 404) false else throw error
+        }
+    }
+
     suspend fun startPickup(missionId: String): RiderMission =
         postMissionWithoutBody(missionId, "pickup/start")
 
-    suspend fun markPickedUp(missionId: String, proofMetadata: String?, idempotencyKey: String?): RiderMission =
-        postMission(missionId, "pickup/complete", ProofRequest(proofMetadata = proofMetadata, idempotencyKey = idempotencyKey))
+    suspend fun markPickedUp(
+        missionId: String,
+        proofMetadata: String?,
+        idempotencyKey: String?,
+        receivedPackageCount: Int? = null,
+        expectedAssignmentAt: String? = null,
+    ): RiderMission {
+        require(!proofMetadata.isNullOrBlank()) { "Pickup proof is required." }
+        require(receivedPackageCount == null || receivedPackageCount > 0) { "Received package count must be positive." }
+        return postMission(
+            missionId, "pickup/complete",
+            ProofRequest(
+                proofMetadata = proofMetadata,
+                idempotencyKey = idempotencyKey,
+                receivedPackageCount = receivedPackageCount,
+                expectedAssignmentAt = expectedAssignmentAt,
+            ),
+        )
+    }
 
     suspend fun startDelivery(missionId: String): RiderMission =
         postMissionWithoutBody(missionId, "delivery/start")
@@ -68,13 +139,28 @@ class RiderMissionApiClient(
     suspend fun depositAtRelay(missionId: String, proofMetadata: String?, idempotencyKey: String?, relayPointId: String? = null, lockerCode: String? = null): RiderMission =
         postMission(missionId, "relay-deposit", ProofRequest(proofMetadata = proofMetadata, idempotencyKey = idempotencyKey, relayPointId = relayPointId, lockerCode = lockerCode))
 
-    suspend fun reportProblem(missionId: String, reason: String, idempotencyKey: String?): RiderMission =
-        postMission(missionId, "problem", ProblemRequest(reason = reason, idempotencyKey = idempotencyKey))
+    suspend fun reportProblem(missionId: String, report: RiderProblemReport): RiderMission =
+        postMission(missionId, "problem", ProblemRequest(
+            reason = listOfNotNull(report.draft.reason.legacyLabel, report.draft.note).joinToString(". "),
+            reasonCode = report.draft.reason.name,
+            note = report.draft.note,
+            expectedUpdatedAt = report.expectedUpdatedAt,
+            idempotencyKey = report.idempotencyKey,
+        ))
 
-    suspend fun courierAvailability(courierId: String): CourierAvailabilityState =
-        httpClient.get(apiUrl("delivery/missions/couriers/$courierId/availability")) {
+    suspend fun getProblemReceipt(missionId: String, idempotencyKey: String?): RiderProblemReceipt? = try {
+        httpClient.get(apiUrl("rider/missions/$missionId/problem")) {
             bearer()
-        }.body<CourierAvailabilityDto>().toModel()
+            if (idempotencyKey != null) url { parameters.append("idempotencyKey", idempotencyKey) }
+        }.body<ProblemReceiptDto>().toModel()
+    } catch (error: RiderMissionApiException) {
+        if (error.statusCode == 404 || error.statusCode == 405) null else throw error
+    }
+
+    suspend fun workAvailability(): RiderWorkAvailability =
+        httpClient.get(apiUrl("rider/missions/availability")) {
+            bearer()
+        }.body<RiderWorkAvailabilityDto>().toModel()
 
     fun close() {
         httpClient.close()
@@ -109,17 +195,31 @@ class NetworkRiderMissionRepository(
     override suspend fun listMissions(courierId: String?, status: MissionStatus?): List<RiderMission> =
         apiClient.listMissions(courierId, status)
 
-    override suspend fun getMission(missionId: String): RiderMission =
-        apiClient.getMission(missionId)
+    override suspend fun getMission(missionId: String, includeRecipientDetails: Boolean): RiderMission =
+        apiClient.getMission(missionId, includeRecipientDetails)
 
     override suspend fun acceptMission(missionId: String): RiderMission =
         apiClient.acceptMission(missionId)
 
+    override suspend fun declineOffer(missionId: String, offerAttempt: Long) =
+        apiClient.declineOffer(missionId, offerAttempt)
+
+    override suspend fun cancelAssignment(missionId: String, assignmentAttempt: Long, reason: String) =
+        apiClient.cancelAssignment(missionId, assignmentAttempt, reason)
+
+    override suspend fun hasCancellationReceipt(missionId: String, assignmentAttempt: Long): Boolean =
+        apiClient.hasCancellationReceipt(missionId, assignmentAttempt)
+
     override suspend fun startPickup(missionId: String): RiderMission =
         apiClient.startPickup(missionId)
 
-    override suspend fun markPickedUp(missionId: String, proofMetadata: String?, idempotencyKey: String?): RiderMission =
-        apiClient.markPickedUp(missionId, proofMetadata, idempotencyKey)
+    override suspend fun markPickedUp(
+        missionId: String,
+        proofMetadata: String?,
+        idempotencyKey: String?,
+        receivedPackageCount: Int?,
+        expectedAssignmentAt: String?,
+    ): RiderMission = apiClient.markPickedUp(missionId, proofMetadata, idempotencyKey, receivedPackageCount, expectedAssignmentAt)
 
     override suspend fun startDelivery(missionId: String): RiderMission =
         apiClient.startDelivery(missionId)
@@ -130,11 +230,13 @@ class NetworkRiderMissionRepository(
     override suspend fun depositAtRelay(missionId: String, proofMetadata: String?, idempotencyKey: String?, relayPointId: String?, lockerCode: String?): RiderMission =
         apiClient.depositAtRelay(missionId, proofMetadata, idempotencyKey, relayPointId, lockerCode)
 
-    override suspend fun reportProblem(missionId: String, reason: String, idempotencyKey: String?): RiderMission =
-        apiClient.reportProblem(missionId, reason, idempotencyKey)
+    override suspend fun reportProblem(missionId: String, report: RiderProblemReport): RiderMission =
+        apiClient.reportProblem(missionId, report)
 
-    override suspend fun courierAvailability(courierId: String): CourierAvailabilityState =
-        apiClient.courierAvailability(courierId)
+    override suspend fun getProblemReceipt(missionId: String, idempotencyKey: String?): RiderProblemReceipt? =
+        apiClient.getProblemReceipt(missionId, idempotencyKey)
+
+    override suspend fun workAvailability(): RiderWorkAvailability = apiClient.workAvailability()
 
     override fun activeRoute() =
         dev.orestegabo.sequorider.model.RiderRoutePlan("", "", "", "", 0, emptyList())
@@ -156,37 +258,99 @@ private data class DeliveryMissionDto(
     val deliveredAt: String? = null,
     val relayDepositedAt: String? = null,
     val customerDeliveryFeeCfa: Int = 0,
-    val courierFeeCfa: Int = 0,
+    val courierFeeCfa: Int? = null,
     val shortfallCfa: Int = 0,
     val problemMetadata: String? = null,
     val createdAt: String? = null,
     val updatedAt: String? = null,
     val packageCount: Int = 0,
     val pickupName: String? = null,
+    val pickupArea: String? = null,
+    val pickupContactPhone: String? = null,
     val pickupSource: String? = null,
+    val pickupReference: String? = null,
+    val operatorPickupRequired: Boolean = false,
+    val deliveryPinRequired: Boolean? = null,
+    val pickupSite: StopSiteDto? = null,
     val dropoffName: String? = null,
     val dropoffArea: String? = null,
     val homeDestination: HomeDestinationDto? = null,
     val relayDestination: RelayDestinationDto? = null,
+    val relayPointId: String? = null,
+    val relayParcelReference: String? = null,
+    val consolidationReceipt: ConsolidationReceiptDto? = null,
+    val incident: IncidentDto? = null,
     val deliveryOption: DeliveryModeDto? = null,
     val assignmentWorkforceType: String? = null,
     val publicReference: String? = null,
     val orderReference: String? = null,
     val merchantSubOrderReference: String? = null,
+    val offerAttempt: Long? = null,
+    val assignmentAttempt: Long? = null,
 ) {
-    fun toModel(): RiderMission {
+    fun toModel(includeRecipientDetails: Boolean = false): RiderMission {
+        val scopedDetail = includeRecipientDetails && !courierId.isNullOrBlank()
+        val collecting = scopedDetail && status == MissionStatus.ACCEPTED_BY_COURIER
+        val delivering = scopedDetail && status == MissionStatus.PICKED_UP_FROM_SELLER
+        val recipient = homeDestination.takeIf { delivering && destinationType == MissionDestinationType.CUSTOMER_ADDRESS }
+        val relay = relayDestination.takeIf { delivering && destinationType == MissionDestinationType.RELAY_POINT }
+        val scopedPickupSite = pickupSite.takeIf { collecting }
+        val receipt = consolidationReceipt.takeIf {
+            scopedDetail && destinationType == MissionDestinationType.SEQUO_CONSOLIDATION &&
+                (status == MissionStatus.PICKED_UP_FROM_SELLER || status == MissionStatus.HANDED_TO_SEQUO)
+        }
+        val receivingSite = receipt?.receivingSite.takeIf { delivering && receipt?.awaitingOperationsReceipt == true }
+        val confirmedPickupName = pickupName?.trim()?.takeIf(String::isNotBlank)
         val pickup = PickupStop(
             id = merchantSubOrderId ?: id,
-            title = pickupName ?: merchantSubOrderReference?.takeIf(String::isNotBlank) ?: merchantSubOrderId ?: publicReference?.takeIf(String::isNotBlank) ?: deliveryCode,
-            area = "",
+            title = confirmedPickupName ?: merchantSubOrderReference?.takeIf(String::isNotBlank) ?: merchantSubOrderId ?: publicReference?.takeIf(String::isNotBlank) ?: deliveryCode,
+            area = pickupArea?.trim().orEmpty(),
             merchantSubOrderId = merchantSubOrderId,
             completed = pickupAt != null,
         )
+        val reportedDropoffArea = dropoffArea?.trim()?.takeIf(String::isNotBlank)
+        val relayArea = relayDestination?.let { stopAddress(it.neighborhood, it.city) }.orEmpty()
+        val dropoffAddress = when {
+            relay != null -> stopAddress(relay.landmark, relay.neighborhood, relay.city)
+            recipient != null -> stopAddress(recipient.streetHint, recipient.area, recipient.city)
+            receivingSite != null -> receivingSite.displayAddress()
+            else -> ""
+        }
+        val currentStop = when {
+            collecting -> RiderStopLocation(
+                address = if (scopedPickupSite != null) {
+                    scopedPickupSite.displayAddress().takeIf { scopedPickupSite.hasAddressDetail() }.orEmpty()
+                } else {
+                    pickup.area.takeIf(String::isNotBlank)?.let { stopAddress(confirmedPickupName, it) }.orEmpty()
+                },
+                latitude = scopedPickupSite?.latitude,
+                longitude = scopedPickupSite?.longitude,
+                contactPhone = pickupContactPhone,
+            )
+            recipient != null -> RiderStopLocation(
+                address = dropoffAddress.takeUnless { recipient.streetHint.isNullOrBlank() && recipient.area.isNullOrBlank() }.orEmpty(),
+                latitude = recipient.latitude,
+                longitude = recipient.longitude,
+                contactPhone = recipient.phoneNumber,
+            )
+            relay != null -> RiderStopLocation(
+                address = dropoffAddress.takeUnless { relay.landmark.isNullOrBlank() && relay.neighborhood.isNullOrBlank() }.orEmpty(),
+                latitude = relay.latitude,
+                longitude = relay.longitude,
+            )
+            receivingSite != null -> RiderStopLocation(
+                address = dropoffAddress.takeIf { receivingSite.hasAddressDetail() }.orEmpty(),
+                latitude = receivingSite.latitude,
+                longitude = receivingSite.longitude,
+            )
+            else -> null
+        }
         val dropoff = DropoffStop(
             id = "$id-dropoff",
             destinationType = destinationType,
-            title = dropoffName ?: relayDestination?.name ?: homeDestination?.recipientName ?: destinationType.name,
-            area = relayDestination?.let { listOfNotNull(it.landmark, it.neighborhood, it.city).joinToString(", ") } ?: homeDestination?.let { listOfNotNull(it.streetHint, it.area, it.city).joinToString(", ") } ?: dropoffArea.orEmpty(),
+            title = receivingSite?.name?.trim()?.takeIf(String::isNotBlank)
+                ?: dropoffName ?: relayDestination?.name ?: recipient?.recipientName ?: destinationType.name,
+            area = dropoffAddress.ifBlank { reportedDropoffArea ?: relayArea },
             completed = deliveredAt != null || relayDepositedAt != null || status == MissionStatus.HANDED_TO_SEQUO,
         )
         return RiderMission(
@@ -200,7 +364,8 @@ private data class DeliveryMissionDto(
             courierId = courierId,
             serviceType = deliveryMode,
             destinationType = destinationType,
-            relayPointId = relayDestination?.id,
+            relayPointId = relayPointId?.trim()?.takeIf(String::isNotBlank) ?: relayDestination?.id,
+            relayParcelReference = relayParcelReference?.trim()?.takeIf(String::isNotBlank),
             status = status,
             pickupStops = listOf(pickup),
             dropoffStop = dropoff,
@@ -209,22 +374,22 @@ private data class DeliveryMissionDto(
                 RouteStop(2, dropoff.title, dropoff.area, destinationType.name, dropoff.completed),
             ),
             proofRequirements = proofRequirements(),
-            pickupName = pickup.title,
+            pickupName = confirmedPickupName.orEmpty(),
             pickupSource = pickupSource ?: "MERCHANT".takeIf { merchantSubOrderId != null },
+            pickupReference = pickupReference?.trim()?.takeIf { collecting && it.isNotBlank() },
+            operatorPickupRequired = operatorPickupRequired,
             pickupArea = pickup.area,
-            dropoffArea = dropoff.title,
+            dropoffArea = reportedDropoffArea ?: dropoff.area,
             packageCount = packageCount,
             distanceKm = "",
             etaMinutes = 0,
-            expectedPayoutCfa = courierFeeCfa,
+            expectedPayoutCfa = courierFeeCfa?.takeIf { it >= 0 },
             customerDeliveryFeeCfa = customerDeliveryFeeCfa,
             shortfallCfa = shortfallCfa,
-            slaLabel = deliveryOption?.let { "${it.etaMinMinutes}–${it.etaMaxMinutes} min" }.orEmpty(),
+            slaLabel = deliveryOption?.timingLabel().orEmpty(),
             deliveryOptionId = deliveryOption?.id,
             assignmentWorkforceType = assignmentWorkforceType,
-            customerDeliveryNote = homeDestination?.let {
-                listOfNotNull(it.recipientName, it.phoneNumber, it.streetHint).joinToString(" · ")
-            },
+            customerDeliveryNote = recipient?.streetHint,
             assignedAt = assignedAt,
             acceptedAt = acceptedAt,
             pickupAt = pickupAt,
@@ -233,6 +398,16 @@ private data class DeliveryMissionDto(
             problemMetadata = problemMetadata,
             createdAt = createdAt,
             updatedAt = updatedAt,
+            offerAttempt = offerAttempt?.takeIf { it > 0 && status == MissionStatus.OFFERED_TO_COURIER },
+            assignmentAttempt = assignmentAttempt?.takeIf {
+                it >= 0 && status == MissionStatus.ACCEPTED_BY_COURIER && !courierId.isNullOrBlank() &&
+                    pickupAt == null && relayDepositedAt == null && deliveredAt == null
+            },
+            currentStop = currentStop,
+            incident = incident?.toModel(),
+            consolidationReceipt = receipt?.let {
+                RiderConsolidationReceipt(it.packageReference?.trim()?.takeIf(String::isNotBlank), it.awaitingOperationsReceipt)
+            },
         )
     }
 
@@ -241,10 +416,15 @@ private data class DeliveryMissionDto(
             MissionStatus.OFFERED_TO_COURIER,
             MissionStatus.CREATED,
             -> emptyList()
-            MissionStatus.ACCEPTED_BY_COURIER -> listOf(ProofRequirement.SELLER_PICKUP_PROOF)
+            MissionStatus.ACCEPTED_BY_COURIER -> listOf(
+                if (operatorPickupRequired) ProofRequirement.OPERATOR_PICKUP_HANDOFF else ProofRequirement.SELLER_PICKUP_PROOF,
+            )
             MissionStatus.PICKED_UP_FROM_SELLER -> when (destinationType) {
                 MissionDestinationType.RELAY_POINT -> listOf(ProofRequirement.RELAY_DEPOSIT_PROOF)
-                MissionDestinationType.CUSTOMER_ADDRESS -> listOf(ProofRequirement.CUSTOMER_DELIVERY_PROOF, ProofRequirement.DELIVERY_PIN)
+                MissionDestinationType.CUSTOMER_ADDRESS -> listOfNotNull(
+                    ProofRequirement.CUSTOMER_DELIVERY_PROOF,
+                    ProofRequirement.DELIVERY_PIN.takeIf { deliveryPinRequired != false },
+                )
                 MissionDestinationType.SEQUO_CONSOLIDATION -> emptyList()
             }
             MissionStatus.DEPOSITED_AT_RELAY,
@@ -258,18 +438,17 @@ private data class DeliveryMissionDto(
 }
 
 @Serializable
-private data class CourierAvailabilityDto(
-    val courierId: String,
-    val status: CourierAvailabilityStatus,
-    val paused: Boolean,
-    val pausedReason: String? = null,
-    val pausedBy: String? = null,
-    val pausedAt: String? = null,
-    val pausedUntil: String? = null,
-    val updatedAt: String? = null,
+private data class DeclineOfferRequest(val offerAttempt: Long)
+
+@Serializable
+private data class RiderWorkAvailabilityDto(
+    val canTakeNewWork: Boolean,
+    val reason: String? = null,
 ) {
-    fun toModel(): CourierAvailabilityState =
-        CourierAvailabilityState(courierId, status, paused, pausedReason, pausedBy, pausedAt, pausedUntil, updatedAt)
+    fun toModel(): RiderWorkAvailability = RiderWorkAvailability(
+        canTakeNewWork = canTakeNewWork,
+        reason = RiderWorkBlockReason.entries.firstOrNull { it.name == reason },
+    )
 }
 
 @Serializable
@@ -279,13 +458,43 @@ private data class ProofRequest(
     val proofMetadata: String? = null,
     val deliveryPin: String? = null,
     val idempotencyKey: String? = null,
+    val receivedPackageCount: Int? = null,
+    val expectedAssignmentAt: String? = null,
 )
+
+@Serializable
+private data class CancelAssignmentRequest(val reason: String, val assignmentAttempt: Long)
 
 @Serializable
 private data class ProblemRequest(
     val reason: String,
-    val idempotencyKey: String? = null,
+    val reasonCode: String,
+    val note: String?,
+    val expectedUpdatedAt: String?,
+    val idempotencyKey: String,
 )
+
+@Serializable
+private data class IncidentDto(
+    val holder: String? = null,
+    val nextAction: String? = null,
+    val awaitingOperations: Boolean = false,
+    val reasonCode: String? = null,
+    val note: String? = null,
+) {
+    fun toModel() = RiderIncident(
+        holder = RiderParcelHolder.entries.firstOrNull { it.name == holder } ?: RiderParcelHolder.UNKNOWN,
+        nextAction = RiderIncidentAction.entries.firstOrNull { it.name == nextAction } ?: RiderIncidentAction.CONTACT_OPERATIONS,
+        awaitingOperations = awaitingOperations,
+        reason = RiderProblemReason.entries.firstOrNull { it.name == reasonCode },
+        note = note?.trim()?.takeIf(String::isNotBlank),
+    )
+}
+
+@Serializable
+private data class ProblemReceiptDto(val assignmentReleased: Boolean, val incident: IncidentDto? = null) {
+    fun toModel() = RiderProblemReceipt(assignmentReleased, incident?.toModel())
+}
 
 private fun createMissionHttpClient(json: Json = Json { ignoreUnknownKeys = true; isLenient = true }): HttpClient =
     HttpClient {
@@ -315,14 +524,63 @@ class RiderMissionApiException(
 
 
 @Serializable
-private data class HomeDestinationDto(
-    val recipientName: String, val phoneNumber: String, val city: String,
-    val area: String? = null, val streetHint: String? = null,
+private data class ConsolidationReceiptDto(
+    val packageReference: String? = null,
+    val awaitingOperationsReceipt: Boolean,
+    val receivingSite: StopSiteDto? = null,
 )
 
 @Serializable
-private data class RelayDestinationDto(val id: String, val name: String, val city: String? = null,
-    val neighborhood: String? = null, val landmark: String? = null)
+private data class StopSiteDto(
+    val name: String? = null,
+    val streetAddress: String? = null,
+    val city: String? = null,
+    val neighborhood: String? = null,
+    val landmark: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+) {
+    fun displayAddress(): String = stopAddress(streetAddress, landmark, neighborhood, city)
+    fun hasAddressDetail(): Boolean = !streetAddress.isNullOrBlank() || !landmark.isNullOrBlank() || !neighborhood.isNullOrBlank()
+}
 
 @Serializable
-private data class DeliveryModeDto(val id: String, val etaMinMinutes: Int, val etaMaxMinutes: Int)
+private data class HomeDestinationDto(
+    val recipientName: String? = null,
+    val phoneNumber: String? = null,
+    val city: String? = null,
+    val area: String? = null,
+    val streetHint: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+)
+
+@Serializable
+private data class RelayDestinationDto(
+    val id: String,
+    val name: String,
+    val city: String? = null,
+    val neighborhood: String? = null,
+    val landmark: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+)
+
+private fun stopAddress(vararg parts: String?): String = parts
+    .mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+    .distinct()
+    .joinToString(", ")
+
+@Serializable
+private data class DeliveryModeDto(
+    val id: String? = null,
+    val etaMinMinutes: Int? = null,
+    val etaMaxMinutes: Int? = null,
+) {
+    fun timingLabel(): String {
+        val min = etaMinMinutes ?: return ""
+        val max = etaMaxMinutes ?: return ""
+        if (min <= 0 || max < min) return ""
+        return if (min == max) "$min min" else "$min–$max min"
+    }
+}

@@ -3,8 +3,6 @@ import SwiftUI
 import Shared
 import GoogleSignIn
 
-private let googleIosClientId = "92804430098-76fv9fnb868enoqhpf9v954rvuogfhqk.apps.googleusercontent.com"
-
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Self.Context) -> UIViewController {
         MainViewControllerKt.MainViewController(
@@ -28,12 +26,22 @@ private enum GoogleSignInPresenter {
     }
 
     static func signIn(complete: @escaping (any GoogleSignInResult) -> Void) {
-        guard let presenter = topViewController() else {
+        guard let presenter = topViewController(),
+              let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
+              clientID.hasSuffix(".apps.googleusercontent.com") else {
             complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.unavailable))
             return
         }
 
-        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: googleIosClientId)
+        let callbackScheme = clientID.split(separator: ".").reversed().joined(separator: ".")
+        let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+        guard urlTypes.contains(where: { ($0["CFBundleURLSchemes"] as? [String])?.contains(callbackScheme) == true }) else {
+            complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.unavailable))
+            return
+        }
+
+        let serverClientID = Bundle.main.object(forInfoDictionaryKey: "GIDServerClientID") as? String
+        GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID, serverClientID: serverClientID)
         GIDSignIn.sharedInstance.signIn(withPresenting: presenter) { result, error in
             if let error = error as NSError? {
                 if error.domain == kGIDSignInErrorDomain && error.code == GIDSignInError.canceled.rawValue {
@@ -85,6 +93,6 @@ private enum GoogleSignInPresenter {
 struct ContentView: View {
     var body: some View {
         ComposeView()
-            .ignoresSafeArea(.keyboard)
+            .ignoresSafeArea()
     }
 }

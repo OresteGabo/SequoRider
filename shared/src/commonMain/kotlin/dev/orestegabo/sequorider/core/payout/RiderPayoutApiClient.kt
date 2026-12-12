@@ -1,6 +1,8 @@
 package dev.orestegabo.sequorider.core.payout
 
 import dev.orestegabo.sequorider.core.network.NetworkConfig
+import dev.orestegabo.sequorider.core.network.RiderRequestSession
+import dev.orestegabo.sequorider.core.network.withRiderSession
 import dev.orestegabo.sequorider.core.network.createSequoHttpClient
 import dev.orestegabo.sequorider.model.PayoutEntryStatus
 import dev.orestegabo.sequorider.model.PayoutHistoryItem
@@ -17,6 +19,11 @@ class RiderPayoutApiClient(
     private val accessTokenProvider: () -> String?,
     private val httpClient: HttpClient = createSequoHttpClient(baseUrl = baseUrl),
 ) {
+    internal constructor(session: RiderRequestSession) : this(
+        accessTokenProvider = { null },
+        httpClient = createSequoHttpClient().withRiderSession(session),
+    )
+
     suspend fun summary(): PayoutSummary =
         httpClient.get(apiUrl("rider/payouts/summary")) {
             bearer()

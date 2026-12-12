@@ -27,6 +27,13 @@ dependencies {
 val sequoEnvironment = providers.gradleProperty("sequoEnvironment").orElse("PRODUCTION").get()
 val sequoReleaseId = providers.gradleProperty("sequoReleaseId").orNull
 val sequoAcceptance = sequoEnvironment != "PRODUCTION"
+val stagingGoogleClientId = if (sequoEnvironment == "STAGING") {
+    providers.gradleProperty("sequoStagingGoogleWebClientId").orNull.orEmpty().trim().also { clientId ->
+        require(clientId.isEmpty() || clientId.matches(Regex("[0-9]+-[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com"))) {
+            "sequoStagingGoogleWebClientId must be a Google OAuth client ID."
+        }
+    }
+} else ""
 
 android {
     namespace = "dev.orestegabo.sequorider"
@@ -38,6 +45,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+        resValue("string", "google_staging_server_client_id", stagingGoogleClientId)
         manifestPlaceholders["sequoAppLabel"] = if (sequoAcceptance) "SequoRider [$sequoEnvironment]" else "SequoRider"
         manifestPlaceholders["sequoCleartextAllowed"] = "false"
     }
@@ -47,11 +55,13 @@ android {
         }
     }
     buildTypes {
-        debug {
+        configureEach {
             if (sequoAcceptance) {
                 applicationIdSuffix = if (sequoEnvironment == "LOCAL_FIXTURE") ".fixture" else ".staging"
                 versionNameSuffix = "-${sequoReleaseId ?: "acceptance"}"
             }
+        }
+        debug {
             manifestPlaceholders["sequoCleartextAllowed"] = (sequoEnvironment == "LOCAL_FIXTURE").toString()
         }
         release {
@@ -68,5 +78,6 @@ android {
     }
     buildFeatures {
         compose = true
+        resValues = true
     }
 }

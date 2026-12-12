@@ -1,5 +1,6 @@
 package dev.orestegabo.sequorider
 
+import android.app.Activity
 import android.os.Bundle
 import android.util.Base64
 import android.util.Log
@@ -8,11 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -22,13 +19,16 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes
 import com.google.android.gms.common.api.ApiException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import dev.orestegabo.sequorider.core.auth.GoogleSignInFailureReason
 import dev.orestegabo.sequorider.core.auth.GoogleSignInResult
+import dev.orestegabo.sequorider.core.network.NetworkConfig
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.security.SecureRandom
 import kotlin.coroutines.resume
@@ -50,26 +50,33 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         setContent {
-            // Consume Android system insets once, including before the shared Scaffold is shown.
-            Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                App(
-                    onGoogleSignIn = ::signInWithGoogle,
-                    onGoogleSignOut = {
-                        runCatching {
-                            credentialManager.clearCredentialState(ClearCredentialStateRequest())
-                        }.onFailure { error ->
-                            Log.w(GoogleSignInTag, "Could not clear Google credential state.", error)
-                        }
-                    },
-                )
-            }
+            App(
+                onGoogleSignIn = ::signInWithGoogle,
+                onGoogleSignOut = {
+                    try {
+                        credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Log.w(GoogleSignInTag, "Could not clear Google credential state.")
+                    }
+                },
+            )
         }
     }
 
     private suspend fun signInWithGoogle(): GoogleSignInResult {
-        val googleIdOption = GetSignInWithGoogleOption.Builder(
-            getString(R.string.google_server_client_id),
-        )
+        val clientResource = if (NetworkConfig.Environment == "STAGING") {
+            R.string.google_staging_server_client_id
+        } else {
+            R.string.google_server_client_id
+        }
+        val serverClientId = getString(clientResource)
+        if (serverClientId.isBlank()) {
+            return GoogleSignInResult.Failure(GoogleSignInFailureReason.NotConfigured)
+        }
+
+        val googleIdOption = GetSignInWithGoogleOption.Builder(serverClientId)
             .setNonce(generateGoogleSignInNonce())
             .build()
 
@@ -83,7 +90,6 @@ class MainActivity : ComponentActivity() {
                 request = request,
             )
             val credential = result.credential
-            Log.d(GoogleSignInTag, "Credential Manager returned ${credential::class.simpleName} type=${credential.type}")
 
             if (
                 credential is CustomCredential &&
@@ -94,40 +100,40 @@ class MainActivity : ComponentActivity() {
                     Log.w(GoogleSignInTag, "Google credential did not include an ID token.")
                     return GoogleSignInResult.Failure(GoogleSignInFailureReason.Unavailable)
                 }
-                Log.d(GoogleSignInTag, "Google credential accepted for sign-in.")
                 GoogleSignInResult.Success(
                     idToken = googleCredential.idToken,
                     displayName = googleCredential.displayName,
                     email = googleCredential.id,
                 )
             } else {
-                Log.w(GoogleSignInTag, "Google returned unsupported credential type=${credential.type}.")
+                Log.w(GoogleSignInTag, "Google returned an unsupported credential type.")
                 GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed)
             }
         } catch (error: GetCredentialCancellationException) {
-            Log.e(GoogleSignInTag, "Credential Manager cancelled Google sign-in after account selection.", error)
             if (error.message?.contains("Account reauth failed", ignoreCase = true) == true) {
                 Log.w(GoogleSignInTag, "Retrying Google sign-in with Play Services fallback.")
-                signInWithLegacyGoogleClient()
+                signInWithLegacyGoogleClient(serverClientId)
             } else {
-                GoogleSignInResult.Failure(GoogleSignInFailureReason.Interrupted)
+                GoogleSignInResult.Cancelled
             }
-        } catch (error: GoogleIdTokenParsingException) {
-            Log.e(GoogleSignInTag, "Google returned an invalid ID token credential.", error)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: GoogleIdTokenParsingException) {
+            Log.e(GoogleSignInTag, "Google returned an invalid ID token credential.")
             GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed)
-        } catch (error: GetCredentialException) {
-            Log.e(GoogleSignInTag, "Credential Manager failed.", error)
+        } catch (_: GetCredentialException) {
+            Log.e(GoogleSignInTag, "Credential Manager failed.")
             GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed)
-        } catch (error: IllegalArgumentException) {
-            Log.e(GoogleSignInTag, "Google sign-in response was invalid.", error)
+        } catch (_: IllegalArgumentException) {
+            Log.e(GoogleSignInTag, "Google sign-in response was invalid.")
             GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed)
-        } catch (error: Throwable) {
-            Log.e(GoogleSignInTag, "Unexpected Google sign-in failure.", error)
+        } catch (_: Exception) {
+            Log.e(GoogleSignInTag, "Unexpected Google sign-in failure.")
             GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed)
         }
     }
 
-    private suspend fun signInWithLegacyGoogleClient(): GoogleSignInResult =
+    private suspend fun signInWithLegacyGoogleClient(serverClientId: String): GoogleSignInResult =
         suspendCancellableCoroutine { continuation ->
             if (legacyGoogleSignInContinuation != null) {
                 continuation.resume(GoogleSignInResult.Failure(GoogleSignInFailureReason.InProgress))
@@ -135,7 +141,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val googleSignInOptions = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                .requestIdToken(getString(R.string.google_server_client_id))
+                .requestIdToken(serverClientId)
                 .requestEmail()
                 .requestProfile()
                 .build()
@@ -150,13 +156,15 @@ class MainActivity : ComponentActivity() {
             googleSignInClient.signOut().addOnCompleteListener {
                 if (!continuation.isActive) return@addOnCompleteListener
                 legacyGoogleSignInContinuation = continuation
-                runCatching {
+                try {
                     legacyGoogleSignInLauncher.launch(googleSignInClient.signInIntent)
-                }.onFailure { error ->
+                } catch (cancelled: CancellationException) {
+                    continuation.cancel(cancelled)
+                } catch (_: Exception) {
                     if (legacyGoogleSignInContinuation === continuation) {
                         legacyGoogleSignInContinuation = null
                     }
-                    Log.e(GoogleSignInTag, "Could not launch Play Services Google sign-in fallback.", error)
+                    Log.e(GoogleSignInTag, "Could not launch Play Services Google sign-in fallback.")
                     continuation.resume(GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed))
                 }
             }
@@ -166,21 +174,26 @@ class MainActivity : ComponentActivity() {
         val continuation = legacyGoogleSignInContinuation ?: return
         legacyGoogleSignInContinuation = null
         if (!continuation.isActive) return
+        if (result.resultCode == Activity.RESULT_CANCELED && result.data == null) {
+            continuation.resume(GoogleSignInResult.Cancelled)
+            return
+        }
 
         val account = try {
             GoogleSignIn.getSignedInAccountFromIntent(result.data).getResult(ApiException::class.java)
         } catch (error: ApiException) {
-            Log.e(GoogleSignInTag, "Play Services Google sign-in failed with status ${error.statusCode}.", error)
-            continuation.resume(
-                if (result.data == null) {
-                    GoogleSignInResult.Cancelled
-                } else {
-                    GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed)
-                },
-            )
+            if (error.statusCode == GoogleSignInStatusCodes.SIGN_IN_CANCELLED) {
+                continuation.resume(GoogleSignInResult.Cancelled)
+            } else {
+                Log.e(GoogleSignInTag, "Play Services Google sign-in failed.")
+                continuation.resume(GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed))
+            }
             return
-        } catch (error: Throwable) {
-            Log.e(GoogleSignInTag, "Play Services Google sign-in failed.", error)
+        } catch (cancelled: CancellationException) {
+            continuation.cancel(cancelled)
+            return
+        } catch (_: Exception) {
+            Log.e(GoogleSignInTag, "Play Services Google sign-in failed.")
             continuation.resume(GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed))
             return
         }
@@ -192,7 +205,6 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        Log.d(GoogleSignInTag, "Play Services Google credential accepted for sign-in.")
         continuation.resume(
             GoogleSignInResult.Success(
                 idToken = idToken,

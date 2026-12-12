@@ -1,6 +1,8 @@
 package dev.orestegabo.sequorider.core.notifications
 
 import dev.orestegabo.sequorider.core.network.NetworkConfig
+import dev.orestegabo.sequorider.core.network.RiderRequestSession
+import dev.orestegabo.sequorider.core.network.withRiderSession
 import dev.orestegabo.sequorider.core.network.createSequoHttpClient
 import dev.orestegabo.sequorider.model.RiderNotification
 import dev.orestegabo.sequorider.model.RiderNotificationPreference
@@ -21,6 +23,11 @@ class RiderNotificationsApiClient(
     private val accessTokenProvider: () -> String?,
     private val httpClient: HttpClient = createSequoHttpClient(baseUrl = baseUrl),
 ) {
+    internal constructor(session: RiderRequestSession) : this(
+        accessTokenProvider = { null },
+        httpClient = createSequoHttpClient().withRiderSession(session),
+    )
+
     fun close() = httpClient.close()
 
     suspend fun registerFcmToken(
@@ -57,6 +64,7 @@ class RiderNotificationsApiClient(
     ): List<RiderNotification> =
         httpClient.get(apiUrl("notifications/inbox")) {
             bearer()
+            parameter("appFamily", SequoRiderAppFamily)
             parameter("includeArchived", includeArchived)
             parameter("limit", limit)
         }.body<List<RiderNotificationMessageDto>>()

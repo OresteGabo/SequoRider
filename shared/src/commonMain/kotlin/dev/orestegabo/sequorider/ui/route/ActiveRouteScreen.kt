@@ -1,19 +1,31 @@
 package dev.orestegabo.sequorider.ui.route
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import dev.orestegabo.sequo.design.SequoActionButton as Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import dev.orestegabo.sequo.design.SequoOutlineButton as OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,26 +33,46 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.core.missions.expectedMerchantPickupCount
+import dev.orestegabo.sequorider.core.missions.isMerchantPickup
 import dev.orestegabo.sequorider.feature.settings.missionModeText
 import dev.orestegabo.sequorider.feature.settings.missionWorkforceText
 import dev.orestegabo.sequorider.feature.settings.missionStatusText
 import dev.orestegabo.sequorider.feature.settings.RiderText
+import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.appText
-import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.ProofRequirement
 import dev.orestegabo.sequorider.model.RiderMission
-import dev.orestegabo.sequorider.model.RouteStop
+import dev.orestegabo.sequorider.model.RiderProblemDraft
+import dev.orestegabo.sequorider.model.RiderReleasedAssignment
+import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.model.formatCfa
+import dev.orestegabo.sequorider.model.isInProgress
+import dev.orestegabo.sequorider.model.payEstimateCfa
+import dev.orestegabo.sequorider.ui.chrome.navigationIcon
 import dev.orestegabo.sequorider.ui.components.RiderCard
+import dev.orestegabo.sequorider.ui.components.RiderEmptyState
+import dev.orestegabo.sequorider.ui.components.RiderIconMark
 import dev.orestegabo.sequorider.ui.components.RiderKeyValueRow
-import dev.orestegabo.sequorider.ui.components.RiderMetric
-import dev.orestegabo.sequorider.ui.components.RiderMissionHeader
+import dev.orestegabo.sequorider.ui.missions.MissionActionButton
+import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
 import dev.orestegabo.sequorider.feature.settings.missionEtaText
 import dev.orestegabo.sequorider.feature.settings.missionPlaceText
 
@@ -52,507 +84,615 @@ fun ActiveRouteScreen(
     isOffline: Boolean = false,
     isLoading: Boolean = false,
     accessDenied: Boolean = false,
-    onMarkPickupDone: (RiderMission, String) -> Unit,
+    onMarkPickupDone: (RiderMission, String, Int?) -> Unit,
     onConfirmDelivery: (RiderMission, String, String) -> Unit,
-    onConfirmRelayDeposit: (RiderMission, String, String) -> Unit,
-    onReportProblem: (RiderMission, String) -> Unit,
+    onConfirmRelayDeposit: (mission: RiderMission, slotCode: String, proof: String) -> Unit,
+    onReportProblem: (RiderMission, RiderProblemDraft) -> Unit,
+    onCancelMission: (RiderMission, String) -> Unit,
     modifier: Modifier = Modifier,
+    actionErrorText: RiderText? = null,
+    actionStatusText: RiderText? = null,
+    readMessage: RiderText? = null,
+    onRetryRead: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null,
+    retryProblemDraft: RiderProblemDraft? = null,
+    releasedAssignment: RiderReleasedAssignment? = null,
+    onBackToMissions: (() -> Unit)? = null,
+    cachedRoute: RiderMission? = null,
 ) {
-    val nextStep = riderMissionStep(mission?.status, mission?.destinationType)
+    val openIncident = mission?.status == MissionStatus.PROBLEM_REPORTED || mission?.incident?.awaitingOperations == true
+    val step = if (openIncident) RiderMissionStep.ReadOnly else riderMissionStep(mission?.status, mission?.destinationType)
     val actionsDisabled = actionInProgress || isLoading || isOffline || accessDenied
-    val unavailableMessage = when {
-        accessDenied -> appText(RiderText.PayoutAccessDenied)
-        isOffline -> appText(RiderText.OfflineMissions)
-        isLoading -> appText(RiderText.LoadingMissions)
+    val canRefresh = !isLoading && !actionInProgress
+    val loadMessage = when {
+        accessDenied -> RiderText.MissionReadDenied
+        isOffline -> RiderText.OfflineMissions
+        isLoading -> RiderText.LoadingMissions
         else -> null
     }
-    var custodyNote by remember(mission?.id) { mutableStateOf("") }
-    var cannotPickupDialogOpen by remember(mission?.id) { mutableStateOf(false) }
-    var cannotPickupReason by remember(mission?.id) { mutableStateOf("") }
-    var cannotPickupReasonTouched by remember(mission?.id) { mutableStateOf(false) }
-    var deliveryPin by remember(mission?.id) { mutableStateOf("") }
-    var deliveryProblemReason by remember(mission?.id) { mutableStateOf("") }
-    var deliveryProblemTouched by remember(mission?.id) { mutableStateOf(false) }
-    var packageCode by remember(mission?.id) { mutableStateOf("") }
-    var lockerSlot by remember(mission?.id) { mutableStateOf("") }
+    val assignmentAt = mission?.acceptedAt ?: mission?.assignedAt
+    var custodyNote by remember(mission?.id, assignmentAt, step) { mutableStateOf("") }
+    val expectedCount = mission?.expectedMerchantPickupCount()
+    var receivedCountText by remember(mission?.id, mission?.acceptedAt, expectedCount) { mutableStateOf("") }
+    var deliveryPin by remember(mission?.id, mission?.status, mission?.destinationType, mission?.pickupAt) { mutableStateOf("") }
+    var deliveryNote by remember(mission?.id, assignmentAt, step) { mutableStateOf("") }
+    var relayProof by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
+    var lockerSlot by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
+    var problemDialogOpen by remember(mission?.id) { mutableStateOf(false) }
+    var cancelDialogOpen by remember(mission?.id, mission?.assignmentAttempt) { mutableStateOf(false) }
+    var cancelReason by remember(mission?.id, mission?.assignmentAttempt) { mutableStateOf("") }
+    var cancelReasonTouched by remember(mission?.id, mission?.assignmentAttempt) { mutableStateOf(false) }
+    var detailsOpen by remember(mission?.id, step) { mutableStateOf(false) }
 
-    if (mission != null && cannotPickupDialogOpen) {
-        CannotPickupDialog(
-            pickupProblem = mission.status == MissionStatus.ACCEPTED_BY_COURIER,
-            reason = cannotPickupReason,
-            reasonTouched = cannotPickupReasonTouched,
+    if (mission == null) {
+        LazyColumn(
+            modifier = modifier,
+            contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
+            verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
+        ) {
+            item {
+                if (releasedAssignment != null && !accessDenied) {
+                    RiderCard {
+                        Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(appText(RiderText.FieldAssignmentReleased), style = MaterialTheme.typography.titleMedium)
+                            Text(releasedAssignment.reference, style = MaterialTheme.typography.labelLarge)
+                            RiderIncidentDetails(releasedAssignment.incident, releasedAssignment.reference, assignmentReleased = true)
+                            if (onBackToMissions != null) {
+                                Button(onClick = onBackToMissions, modifier = Modifier.fillMaxWidth()) { Text(appText(RiderText.BackToMissions)) }
+                            }
+                        }
+                    }
+                } else if (isLoading && loadMessage == RiderText.LoadingMissions) {
+                    Text(
+                        appText(loadMessage),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else if (loadMessage == null && (readMessage == null || readMessage == RiderText.RouteSelectionRequired) &&
+                    cachedRoute == null && actionErrorText == null && actionStatusText == null
+                ) {
+                    EmptyRouteCard(onBackToMissions)
+                } else {
+                    RiderEmptyState(
+                        icon = RiderSection.ActiveRoute.navigationIcon(),
+                        title = appText(loadMessage ?: readMessage ?: RiderText.RouteSelectionRequired),
+                        detail = if (cachedRoute != null && !accessDenied) {
+                            "${appText(RiderText.LastConfirmedRoute)}\n${cachedRoute.displayReference} · ${missionStatusText(cachedRoute.status)}"
+                        } else {
+                            (actionErrorText ?: actionStatusText)?.let { appText(it) }
+                        },
+                    )
+                }
+            }
+            val retry = onRetryRead ?: onRefresh?.takeIf { isOffline || accessDenied }
+            if (retry != null && canRefresh && releasedAssignment == null) item {
+                OutlinedButton(onClick = retry, modifier = Modifier.fillMaxWidth()) { Text(appText(RiderText.Retry)) }
+            }
+        }
+        return
+    }
+
+    val problemReasons = step.problemReasons()
+    val canReportProblem = problemReasons.isNotEmpty()
+    val canCancel = step == RiderMissionStep.Pickup && mission.pickupAt == null && mission.assignmentAttempt != null
+    val operatorPickup = step == RiderMissionStep.Pickup && mission.operatorPickupRequired
+    val waitingForOperations = step == RiderMissionStep.SequoReceipt || mission.status == MissionStatus.DEPOSITED_AT_RELAY ||
+        openIncident
+    val merchantPickup = step == RiderMissionStep.Pickup && mission.isMerchantPickup()
+    val pickupOverview = merchantPickup || operatorPickup
+    val merchantPickupForm = merchantPickup && !operatorPickup
+    val compactPickup = merchantPickupForm && detailsOpen
+    val relayDeposit = step == RiderMissionStep.RelayDeposit
+    val receivedCount = receivedCountText.toIntOrNull()
+    val requiresPin = ProofRequirement.DELIVERY_PIN in mission.proofRequirements
+    val hasAssignedRelay = !mission.relayPointId.isNullOrBlank()
+    val canEnterRelayProof = !actionsDisabled && hasAssignedRelay
+    val primaryAction = when {
+        waitingForOperations || operatorPickup -> onRefresh?.let {
+            val label = when {
+                operatorPickup -> RiderText.CheckPickupConfirmation
+                step == RiderMissionStep.SequoReceipt -> RiderText.CheckConsolidationReceipt
+                else -> RiderText.Refresh
+            }
+            RouteAction(label, canRefresh, it)
+        }
+        step == RiderMissionStep.Pickup -> RouteAction(
+            label = if (merchantPickup) RiderText.ConfirmMerchantPickup else RiderText.MarkPickupDone,
+            enabled = !actionsDisabled && custodyNote.isNotBlank() && (expectedCount == null || receivedCount == expectedCount),
+            onClick = { onMarkPickupDone(mission, custodyNote, receivedCount.takeIf { expectedCount != null }) },
+        )
+        step == RiderMissionStep.HomeDelivery -> RouteAction(
+            label = RiderText.ConfirmDelivery,
+            enabled = !actionsDisabled && (if (requiresPin) deliveryPin.length == MaxDeliveryPinLength else deliveryNote.isNotBlank()),
+            onClick = {
+                val enteredPin = deliveryPin
+                deliveryPin = ""
+                onConfirmDelivery(mission, enteredPin, deliveryNote)
+            },
+        )
+        step == RiderMissionStep.RelayDeposit -> RouteAction(
+            label = RiderText.ConfirmDeposit,
+            enabled = canEnterRelayProof && lockerSlot.isNotBlank() && relayProof.isNotBlank(),
+            onClick = {
+                val enteredSlot = lockerSlot
+                lockerSlot = ""
+                onConfirmRelayDeposit(mission, enteredSlot, relayProof)
+            },
+        )
+        else -> null
+    }
+    val actionError = if (actionFailed || actionErrorText != null) actionErrorText ?: RiderText.MissionActionFailed else null
+    if (canReportProblem && problemDialogOpen && !actionsDisabled) {
+        RiderProblemDialog(
+            title = if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem,
+            reasons = problemReasons,
+            retryDraft = retryProblemDraft,
+            onDismiss = { problemDialogOpen = false },
+            onSubmit = { draft ->
+                problemDialogOpen = false
+                onReportProblem(mission, draft)
+            },
+        )
+    }
+    if (canCancel && cancelDialogOpen && !actionsDisabled) {
+        RiderPickupCancellationDialog(
+            title = RiderText.CancelMission,
+            guidance = RiderText.CancelMissionGuidance,
+            requiredMessage = RiderText.CancelMissionReasonRequired,
+            confirmation = RiderText.CancelMission,
+            reason = cancelReason,
+            reasonTouched = cancelReasonTouched,
+            maxLength = MaxPickupReasonLength,
             onReasonChange = {
-                cannotPickupReason = sanitizePickupText(it, MaxPickupReasonLength)
-                cannotPickupReasonTouched = true
+                cancelReason = sanitizePickupText(it, MaxPickupReasonLength)
+                cancelReasonTouched = true
             },
             onDismiss = {
-                cannotPickupDialogOpen = false
-                cannotPickupReasonTouched = false
+                cancelDialogOpen = false
+                cancelReasonTouched = false
             },
             onSubmit = {
-                cannotPickupReasonTouched = true
-                if (cannotPickupReason.isNotBlank()) {
-                    onReportProblem(mission, cannotPickupReason)
-                    cannotPickupDialogOpen = false
+                cancelReasonTouched = true
+                if (cancelReason.isNotBlank()) {
+                    cancelDialogOpen = false
+                    onCancelMission(mission, cancelReason.trim())
                 }
             },
         )
     }
 
-    LazyColumn(
-        modifier = modifier.padding(horizontal = SequoDesign.ScreenGutter),
-        verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
-    ) {
-        if (mission == null) {
-            item {
-                RiderCard {
-                    Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(appText(RiderText.ActiveRoute), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                        Text(unavailableMessage ?: appText(RiderText.EmptyMissions), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            return@LazyColumn
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(appText(RiderText.MissionDetail), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                RiderMissionHeader(reference = mission.displayReference, status = missionStatusText(mission.status))
-                if (actionFailed) {
-                    Text(appText(RiderText.MissionActionFailed), color = MaterialTheme.colorScheme.error)
-                }
-                if (unavailableMessage != null) {
-                    Text(unavailableMessage, color = MaterialTheme.colorScheme.error)
-                } else if (actionInProgress) {
-                    Text(appText(RiderText.MissionActionInProgress), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+    val detailsContent: @Composable () -> Unit = {
+        if (!openIncident) HorizontalDivider()
+        if (compactPickup) {
+            RiderStopActions(mission, step, enabled = !actionsDisabled, outlined = true)
+            if (onRefresh != null) {
+                TextButton(onClick = onRefresh, enabled = canRefresh) { Text(appText(RiderText.Refresh)) }
             }
         }
-
-        if (nextStep == RiderMissionStep.HomeDelivery) {
-            item {
-                HomeDeliveryPanel(
-                    mission = mission,
-                    deliveryPin = deliveryPin,
-                    deliveryProblemReason = deliveryProblemReason,
-                    deliveryProblemTouched = deliveryProblemTouched,
-                    actionInProgress = actionsDisabled,
-                    onDeliveryPinChange = { deliveryPin = sanitizeCode(it, MaxDeliveryPinLength) },
-                    onDeliveryProblemReasonChange = {
-                        deliveryProblemReason = sanitizePickupText(it, MaxPickupReasonLength)
-                        deliveryProblemTouched = true
-                    },
-                    onConfirmDelivery = { onConfirmDelivery(mission, deliveryPin, deliveryProblemReason) },
-                    onCustomerUnavailable = {
-                        deliveryProblemTouched = true
-                        if (deliveryProblemReason.isNotBlank()) {
-                            onReportProblem(mission, deliveryProblemReason)
-                        }
-                    },
-                )
-            }
-        } else if (nextStep == RiderMissionStep.RelayDeposit) {
-            item {
-                RelayDepositPanel(
-                    mission = mission,
-                    packageCode = packageCode,
-                    lockerSlot = lockerSlot,
-                    actionInProgress = actionsDisabled,
-                    onPackageCodeChange = { packageCode = sanitizePackageCode(it) },
-                    onLockerSlotChange = { lockerSlot = sanitizePickupText(it, MaxLockerSlotLength) },
-                    onConfirmRelayDeposit = { onConfirmRelayDeposit(mission, packageCode, lockerSlot) },
-                )
-            }
-        }
-
-        if (mission.destinationType == MissionDestinationType.SEQUO_CONSOLIDATION) {
-            item {
-                RiderCard {
-                    Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(missionPlaceText(mission.dropoffStop.title), style = MaterialTheme.typography.titleMedium)
-                        Text(appText(if (mission.status == MissionStatus.HANDED_TO_SEQUO) RiderText.ConsolidationReceived else RiderText.ConsolidationReceiptPending))
-                    }
-                }
-            }
-        }
-
-        if (nextStep == RiderMissionStep.Pickup) {
-            item {
-                RiderCard {
-                    Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(appText(RiderText.PickupFlow), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            RiderMetric(appText(RiderText.PickupSource), mission.pickupSourceLabel(), Modifier.weight(1f))
-                            RiderMetric(appText(RiderText.ExpectedPackages), mission.packageCount.toString(), Modifier.weight(1f))
-                        }
-                        OutlinedTextField(
-                            value = custodyNote,
-                            onValueChange = { custodyNote = sanitizePickupText(it, MaxCustodyNoteLength) },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text(appText(RiderText.CustodyNote)) },
-                            placeholder = { Text(appText(RiderText.CustodyNotePlaceholder)) },
-                            supportingText = { Text(appText(RiderText.CharacterCount).formatCount(custodyNote.length, MaxCustodyNoteLength)) },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = {}),
-                            maxLines = 3,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { onMarkPickupDone(mission, custodyNote) },
-                                enabled = !actionsDisabled && mission.status == MissionStatus.ACCEPTED_BY_COURIER,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(appText(RiderText.MarkPickupDone))
-                            }
-                            OutlinedButton(
-                                onClick = { cannotPickupDialogOpen = true },
-                                enabled = !actionsDisabled && mission.status == MissionStatus.ACCEPTED_BY_COURIER,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text(appText(RiderText.CannotPickup))
-                            }
-                        }
-                        OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false) {
-                            Text(appText(RiderText.ScanPackage))
-                        }
-                        Text(appText(RiderText.ScanPlaceholder), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-
-        item {
-            RiderCard {
-                Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(appText(RiderText.RouteSummary), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        RiderMetric(appText(RiderText.PackageCount), mission.packageCount.toString(), Modifier.weight(1f))
-                        RiderMetric(appText(RiderText.EtaSla), missionEtaText(mission.etaMinutes, mission.slaLabel), Modifier.weight(1f))
-                    }
-                    RiderKeyValueRow(appText(RiderText.MissionCode), mission.displayReference)
-                    RiderKeyValueRow(appText(RiderText.MissionId), mission.publicReference?.takeIf(String::isNotBlank) ?: mission.id)
-                    RiderKeyValueRow(appText(RiderText.OrderId), mission.displayOrderReference)
-                    RiderKeyValueRow(appText(RiderText.MissionType), missionModeText(mission.deliveryOptionId, mission.serviceType.name))
-                    mission.assignmentWorkforceType?.let { RiderKeyValueRow(appText(RiderText.Workforce), missionWorkforceText(it)) }
-                    RiderKeyValueRow(appText(RiderText.Distance), mission.distanceKm.ifBlank { appText(RiderText.NotAvailableYet) })
-                    RiderKeyValueRow(appText(RiderText.PayoutPreview), mission.expectedPayoutCfa?.formatCfa() ?: appText(RiderText.NotAvailableYet))
-                }
-            }
-        }
-
-        item {
-            RiderCard {
-                Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(appText(RiderText.StatusTimeline), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    TimelineRow(appText(RiderText.CreatedAt), mission.createdAt)
-                    TimelineRow(appText(RiderText.AssignedAt), mission.assignedAt)
-                    TimelineRow(appText(RiderText.AcceptedAt), mission.acceptedAt)
-                    TimelineRow(appText(RiderText.PickedUpAt), mission.pickupAt)
-                    TimelineRow(appText(RiderText.RelayDepositedAt), mission.relayDepositedAt)
-                    TimelineRow(appText(RiderText.DeliveredAt), mission.deliveredAt)
-                    TimelineRow(appText(RiderText.UpdatedAt), mission.updatedAt)
-                }
-            }
-        }
-
-        item {
-            RiderCard {
-                Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(appText(RiderText.PickupStops), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    mission.pickupStops.forEach { stop ->
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        RiderKeyValueRow(stop.title, if (stop.completed) appText(RiderText.Completed) else appText(RiderText.Pending))
-                        Text(stop.area, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-
-        item {
-            RiderCard {
-                Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        if (mission.destinationType == MissionDestinationType.RELAY_POINT) appText(RiderText.RelayStep) else appText(RiderText.DropoffStop),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    RiderKeyValueRow(missionPlaceText(mission.dropoffStop.title), if (mission.dropoffStop.completed) appText(RiderText.Completed) else appText(RiderText.Pending))
-                    Text(mission.dropoffStop.area, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    mission.customerDeliveryNote?.takeIf { it.isNotBlank() }?.let { note ->
-                        RiderKeyValueRow(appText(RiderText.CustomerDeliveryNote), note)
-                    }
-                }
-            }
-        }
-
-        item {
-            RiderCard {
-                Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(appText(RiderText.ProofRequirements), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    mission.proofRequirements.ifEmpty { listOf(null) }.forEach { requirement ->
-                        Text(
-                            requirement?.label() ?: appText(RiderText.NotAvailableYet),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            RiderCard {
-                Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(appText(RiderText.RouteSteps), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    mission.displayRouteStops().forEach { stop ->
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        RiderKeyValueRow("${stop.sequence}. ${missionPlaceText(stop.title)}", if (stop.completed) appText(RiderText.Completed) else appText(RiderText.Pending))
-                        Text(stop.area, style = MaterialTheme.typography.bodyMedium)
-                        Text(missionPlaceText(stop.detail), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-
-        if (mission.status in problemReportableStatuses && nextStep != RiderMissionStep.Pickup) {
-            item {
-                OutlinedButton(
-                    onClick = {
-                        cannotPickupReason = deliveryProblemReason
-                        cannotPickupDialogOpen = true
-                    },
-                    enabled = !actionsDisabled,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(appText(RiderText.ReportDeliveryProblem)) }
-            }
-        }
-
+        RouteDetails(
+            mission = mission,
+            step = step,
+            deliveryNote = deliveryNote,
+            onDeliveryNoteChange = { deliveryNote = sanitizePickupText(it, MaxPickupReasonLength) },
+            actionsDisabled = actionsDisabled,
+        )
     }
-}
 
-@Composable
-private fun HomeDeliveryPanel(
-    mission: RiderMission,
-    deliveryPin: String,
-    deliveryProblemReason: String,
-    deliveryProblemTouched: Boolean,
-    actionInProgress: Boolean,
-    onDeliveryPinChange: (String) -> Unit,
-    onDeliveryProblemReasonChange: (String) -> Unit,
-    onConfirmDelivery: () -> Unit,
-    onCustomerUnavailable: () -> Unit,
-) {
-    val pinRequired = ProofRequirement.DELIVERY_PIN in mission.proofRequirements
-    RiderCard {
-        Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(appText(RiderText.HomeDelivery), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            if (pinRequired) {
-                OutlinedTextField(
-                    value = deliveryPin,
-                    onValueChange = onDeliveryPinChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(appText(RiderText.DeliveryPin)) },
-                    placeholder = { Text(appText(RiderText.DeliveryPinPlaceholder)) },
-                    supportingText = {
-                        Text(
-                            if (deliveryPin.length in 1 until MaxDeliveryPinLength) {
-                                appText(RiderText.DeliveryPinRequired)
+    RouteActionLayout(modifier, primaryAction, actionError) {
+        item {
+            RiderCard {
+                Column(
+                    Modifier.fillMaxWidth().padding(if (operatorPickup || relayDeposit) 13.dp else SequoDesign.CardPadding),
+                    verticalArrangement = Arrangement.spacedBy(when {
+                        relayDeposit -> 7.dp
+                        operatorPickup -> 8.dp
+                        else -> 10.dp
+                    }),
+                ) {
+                    if (pickupOverview) {
+                        PickupRouteHeader(mission, compactPickup, onRefresh, canRefresh)
+                        if (!compactPickup) {
+                            PickupRouteOverview(mission, enabled = !actionsDisabled)
+                        }
+                    } else if (relayDeposit) {
+                        RelayRouteHeader(mission.displayReference, onRefresh, canRefresh)
+                        RelayRouteOverview(mission)
+                        RiderStopActions(mission, step, enabled = !actionsDisabled, outlined = true)
+                    } else {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val compactRefresh = maxWidth < 250.dp * LocalDensity.current.fontScale
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    mission.displayReference,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (onRefresh != null && !waitingForOperations) {
+                                    if (compactRefresh) {
+                                        IconButton(onClick = onRefresh, enabled = canRefresh) {
+                                            Icon(RiderSettingsIcons.Refresh, appText(RiderText.Refresh))
+                                        }
+                                    } else TextButton(onClick = onRefresh, enabled = canRefresh) { Text(appText(RiderText.Refresh)) }
+                                }
+                            }
+                        }
+                        if (openIncident) RiderReportedIncidentBanner(mission) else RouteStepOverview(mission, step)
+                        if (step != RiderMissionStep.ReadOnly) {
+                            RiderStopActions(mission, step, enabled = !actionsDisabled)
+                        }
+                    }
+
+                    if (primaryAction == null && actionError != null) {
+                        RouteFeedback(actionError, isError = true)
+                    }
+                    if (actionStatusText != null && !openIncident) {
+                        RouteFeedback(actionStatusText)
+                    }
+                    when {
+                        loadMessage != null -> RouteFeedback(loadMessage)
+                        actionInProgress -> RouteFeedback(RiderText.MissionActionInProgress)
+                    }
+
+                    if (step != RiderMissionStep.ReadOnly) HorizontalDivider()
+                    if (relayDeposit || mission.status == MissionStatus.DEPOSITED_AT_RELAY) {
+                        RiderKeyValueRow(
+                            appText(RiderText.PickupPackageReference),
+                            mission.relayParcelReference ?: mission.merchantSubOrderReference?.takeIf(String::isNotBlank)
+                                ?: appText(RiderText.NotAvailableYet),
+                        )
+                    }
+                    if (step == RiderMissionStep.SequoReceipt || mission.status == MissionStatus.HANDED_TO_SEQUO) {
+                        RiderKeyValueRow(
+                            appText(RiderText.PickupPackageReference),
+                            mission.consolidationReceipt?.packageReference
+                                ?: mission.merchantSubOrderReference?.takeIf(String::isNotBlank)
+                                ?: appText(RiderText.NotAvailableYet),
+                        )
+                    }
+                    when (step) {
+                        RiderMissionStep.Pickup -> {
+                            if (pickupOverview) {
+                                val reference = mission.pickupReference?.takeIf(String::isNotBlank) ?: if (!operatorPickup) {
+                                    mission.merchantSubOrderReference?.takeIf(String::isNotBlank) ?: mission.merchantSubOrderId
+                                } else null
+                                PickupParcelDetails(
+                                    reference ?: appText(RiderText.NotAvailableYet),
+                                    mission.packageCount.takeIf { it > 0 },
+                                    compact = compactPickup,
+                                    operatorPickup = operatorPickup,
+                                )
+                            }
+                            val instructions = when {
+                                operatorPickup -> when (mission.pickupSource) {
+                                    "SEQUO_CONSOLIDATION" -> RiderText.SequoPickupInstructions
+                                    "RELAY_POINT" -> RiderText.RelayPickupInstructions
+                                    else -> RiderText.OperatorPickupInstructions
+                                }
+                                merchantPickup -> RiderText.MerchantPickupInstructions
+                                else -> RiderText.RoutePickupInstructions
+                            }
+                            if (pickupOverview) PickupGuidance(instructions, operatorPickup)
+                            else Text(appText(instructions), style = MaterialTheme.typography.bodyMedium)
+                            if (merchantPickupForm) {
+                                MerchantPickupForm(
+                                    expectedCount = expectedCount,
+                                    receivedPackageCount = receivedCountText,
+                                    onReceivedCountChange = { receivedCountText = it },
+                                    custodyNote = custodyNote,
+                                    onCustodyNoteChange = { custodyNote = sanitizePickupText(it, MaxCustodyNoteLength) },
+                                    enabled = !actionsDisabled,
+                                    onReportProblem = { problemDialogOpen = true },
+                                    onCancel = if (canCancel) ({ cancelDialogOpen = true }) else null,
+                                )
+                            } else if (!operatorPickup) {
+                                OutlinedTextField(
+                                    value = custodyNote,
+                                    onValueChange = { custodyNote = sanitizePickupText(it, MaxCustodyNoteLength) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = !actionsDisabled,
+                                    label = { Text(appText(RiderText.CustodyNote)) },
+                                    placeholder = { Text(appText(RiderText.CustodyNotePlaceholder)) },
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    maxLines = 3,
+                                )
+                            }
+                        }
+                        RiderMissionStep.HomeDelivery -> {
+                            if (requiresPin) {
+                                Text(appText(RiderText.RouteHomeInstructions), style = MaterialTheme.typography.bodyMedium)
+                                DeliveryPinField(
+                                    deliveryPin,
+                                    enabled = !actionsDisabled,
+                                    onChange = { deliveryPin = it.filter { char -> char in '0'..'9' }.take(MaxDeliveryPinLength) },
+                                )
                             } else {
-                                appText(RiderText.CharacterCount).formatCount(deliveryPin.length, MaxDeliveryPinLength)
-                            },
+                                OutlinedTextField(
+                                    value = deliveryNote,
+                                    onValueChange = { deliveryNote = sanitizePickupText(it, MaxPickupReasonLength) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = !actionsDisabled,
+                                    label = { Text(appText(RiderText.RouteDeliveryProof)) },
+                                    maxLines = 3,
+                                )
+                            }
+                        }
+                        RiderMissionStep.RelayDeposit -> {
+                            RelayDepositFields(
+                                lockerSlot = lockerSlot,
+                                onSlotChange = { lockerSlot = it.filterNot(Char::isISOControl).take(MaxLockerSlotLength) },
+                                proof = relayProof,
+                                onProofChange = { relayProof = sanitizePickupText(it, MaxCustodyNoteLength) },
+                                enabled = !actionsDisabled,
+                                relayAssigned = hasAssignedRelay,
+                                onReportProblem = { problemDialogOpen = true },
+                            )
+                        }
+                        RiderMissionStep.SequoReceipt -> Text(appText(
+                            if (mission.consolidationReceipt?.awaitingOperationsReceipt == false) RiderText.ConsolidationReceiptCheck
+                            else RiderText.ConsolidationReceiptPending,
+                        ))
+                        RiderMissionStep.ReadOnly -> when {
+                            openIncident -> {
+                                (mission.relayParcelReference ?: mission.merchantSubOrderReference?.takeIf(String::isNotBlank))?.let {
+                                    RiderKeyValueRow(appText(RiderText.PickupPackageReference), it)
+                                }
+                                RiderIncidentDetails(mission.incident, mission.displayReference)
+                            }
+                            mission.status == MissionStatus.DEPOSITED_AT_RELAY -> Text(appText(RiderText.RouteAtRelayGuidance))
+                            else -> Unit
+                        }
+                    }
+                    if (operatorPickup) {
+                        PickupExceptionActions(
+                            enabled = !actionsDisabled,
+                            onReportProblem = { problemDialogOpen = true },
+                            onCancel = if (canCancel) ({ cancelDialogOpen = true }) else null,
+                            operatorPickup = true,
                         )
-                    },
-                    isError = deliveryPin.length in 1 until MaxDeliveryPinLength,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    maxLines = 1,
-                )
-            }
-            OutlinedTextField(
-                value = deliveryProblemReason,
-                onValueChange = onDeliveryProblemReasonChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(appText(RiderText.DeliveryProblemReason)) },
-                placeholder = { Text(appText(RiderText.DeliveryProblemReasonPlaceholder)) },
-                supportingText = {
-                    Text(
-                        if (deliveryProblemTouched && deliveryProblemReason.isBlank()) {
-                            appText(RiderText.CannotPickupReasonRequired)
-                        } else {
-                            appText(RiderText.CharacterCount).formatCount(deliveryProblemReason.length, MaxPickupReasonLength)
-                        },
-                    )
-                },
-                isError = deliveryProblemTouched && deliveryProblemReason.isBlank(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                maxLines = 3,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(
-                    onClick = onConfirmDelivery,
-                    enabled = !actionInProgress && mission.canConfirmDropoff(deliveryPin),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(appText(RiderText.ConfirmDelivery))
-                }
-                OutlinedButton(
-                    onClick = onCustomerUnavailable,
-                    enabled = !actionInProgress && mission.status == MissionStatus.PICKED_UP_FROM_SELLER,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(appText(RiderText.CustomerUnavailable))
+                    } else if (!merchantPickupForm) {
+                        if (canReportProblem && !relayDeposit) {
+                            TextButton(onClick = { problemDialogOpen = true }, enabled = !actionsDisabled) {
+                                Text(appText(if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem))
+                            }
+                        }
+                        if (canCancel) {
+                            TextButton(onClick = { cancelDialogOpen = true }, enabled = !actionsDisabled) {
+                                Text(appText(RiderText.CancelMission))
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun RelayDepositPanel(
-    mission: RiderMission,
-    packageCode: String,
-    lockerSlot: String,
-    actionInProgress: Boolean,
-    onPackageCodeChange: (String) -> Unit,
-    onLockerSlotChange: (String) -> Unit,
-    onConfirmRelayDeposit: () -> Unit,
-) {
-    RiderCard {
-        Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(appText(RiderText.RelayDeposit), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            RiderKeyValueRow(appText(RiderText.RelayPoint), missionPlaceText(mission.dropoffStop.title))
-            OutlinedTextField(
-                value = packageCode,
-                onValueChange = onPackageCodeChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(appText(RiderText.PackageCode)) },
-                placeholder = { Text(appText(RiderText.PackageCodePlaceholder)) },
-                supportingText = { Text(appText(RiderText.QrPlaceholder)) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                maxLines = 1,
-            )
-            OutlinedTextField(
-                value = lockerSlot,
-                onValueChange = onLockerSlotChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(appText(RiderText.LockerSlot)) },
-                placeholder = { Text(appText(RiderText.LockerSlotPlaceholder)) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                maxLines = 1,
-            )
-            Button(
-                onClick = onConfirmRelayDeposit,
-                enabled = !actionInProgress && mission.status == MissionStatus.PICKED_UP_FROM_SELLER && lockerSlot.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(appText(RiderText.ConfirmDeposit))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CannotPickupDialog(
-    pickupProblem: Boolean,
-    reason: String,
-    reasonTouched: Boolean,
-    onReasonChange: (String) -> Unit,
-    onDismiss: () -> Unit,
-    onSubmit: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(appText(if (pickupProblem) RiderText.CannotPickup else RiderText.ReportDeliveryProblem)) },
-        text = {
+        item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = onReasonChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(appText(RiderText.CannotPickupReason)) },
-                    placeholder = { Text(appText(if (pickupProblem) RiderText.CannotPickupReasonPlaceholder else RiderText.DeliveryProblemReasonPlaceholder)) },
-                    supportingText = {
-                        Text(
-                            if (reasonTouched && reason.isBlank()) {
-                                appText(RiderText.CannotPickupReasonRequired)
-                            } else {
-                                appText(RiderText.CharacterCount).formatCount(reason.length, MaxPickupReasonLength)
-                            },
+                if (openIncident) IncidentDetailsToggle(detailsOpen, onClick = { detailsOpen = !detailsOpen })
+                if (operatorPickup) {
+                    PickupDetailsToggle(detailsOpen, onToggle = { detailsOpen = !detailsOpen }, outlined = true)
+                    if (detailsOpen) {
+                        RiderCard {
+                            Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding)) { detailsContent() }
+                        }
+                    }
+                } else if (!openIncident || detailsOpen) {
+                    RiderCard {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = SequoDesign.CardPadding)) {
+                            if (merchantPickupForm) {
+                                PickupDetailsToggle(detailsOpen, onToggle = { detailsOpen = !detailsOpen })
+                            } else if (!openIncident) {
+                                TextButton(onClick = { detailsOpen = !detailsOpen }) {
+                                    Text(appText(if (detailsOpen) RiderText.RouteHideDetails else RiderText.RouteShowDetails))
+                                }
+                            }
+                            if (detailsOpen) detailsContent()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class RouteAction(val label: RiderText, val enabled: Boolean, val onClick: () -> Unit)
+
+@Composable
+private fun RouteActionLayout(
+    modifier: Modifier,
+    action: RouteAction?,
+    actionError: RiderText?,
+    content: LazyListScope.() -> Unit,
+) {
+    BoxWithConstraints(modifier.imePadding()) {
+        // A very short viewport, such as a landscape phone with its keyboard open, needs the full scroll area.
+        val keepActionVisible = action != null && maxHeight >= 180.dp
+        Column(Modifier.fillMaxSize()) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
+                verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
+            ) {
+                content()
+                if (!keepActionVisible && action != null) {
+                    item { RouteActionContent(action, actionError) }
+                }
+            }
+            if (keepActionVisible) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column {
+                        HorizontalDivider()
+                        RouteActionContent(
+                            action,
+                            actionError,
+                            Modifier.padding(horizontal = SequoDesign.ScreenGutter, vertical = 8.dp),
                         )
-                    },
-                    isError = reasonTouched && reason.isBlank(),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                    maxLines = 3,
-                )
+                    }
+                }
             }
-        },
-        confirmButton = {
-            Button(onClick = onSubmit, enabled = reason.isNotBlank()) {
-                Text(appText(RiderText.ConfirmProblem))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(appText(RiderText.Dismiss))
-            }
-        },
+        }
+    }
+}
+
+@Composable
+private fun RouteActionContent(action: RouteAction, actionError: RiderText?, modifier: Modifier = Modifier) {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (actionError != null) RouteFeedback(actionError, isError = true)
+        val submit: () -> Unit = {
+            focusManager.clearFocus()
+            keyboard?.hide()
+            action.onClick()
+        }
+        val icon = when (action.label) {
+            RiderText.ConfirmMerchantPickup -> RiderMissionIcons.Check
+            RiderText.ConfirmDeposit -> RiderMissionIcons.Check
+            RiderText.CheckPickupConfirmation -> RiderMissionIcons.Check
+            RiderText.Refresh -> RiderSettingsIcons.Refresh
+            else -> null
+        }
+        if (icon != null) {
+            MissionActionButton(
+                action.label,
+                onClick = submit,
+                enabled = action.enabled,
+                modifier = Modifier.fillMaxWidth(),
+                icon = icon,
+            )
+        } else {
+            Button(onClick = submit, enabled = action.enabled, modifier = Modifier.fillMaxWidth()) { Text(appText(action.label)) }
+        }
+    }
+}
+
+@Composable
+private fun RouteFeedback(label: RiderText, isError: Boolean = false) {
+    Text(
+        appText(label),
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
     )
 }
 
 @Composable
-private fun TimelineRow(label: String, value: String?) {
-    RiderKeyValueRow(label, value?.takeIf { it.isNotBlank() } ?: appText(RiderText.NotAvailableYet))
+private fun RouteStepOverview(mission: RiderMission, step: RiderMissionStep) {
+    val colors = MaterialTheme.colorScheme
+    val accent = colors.primary
+    val place = mission.currentStepPlace(step)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerLow,
+        contentColor = colors.onSurface,
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                RiderIconMark(RiderSection.ActiveRoute.navigationIcon(), Modifier.size(36.dp), color = accent)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        step.title?.let { appText(it) } ?: missionStatusText(mission.status),
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                    )
+                    if (place != null) {
+                        if (place.isEmpty() && step == RiderMissionStep.ReadOnly) {
+                            Text(appText(RiderText.RoutePlaceUnavailable), style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            place.forEach { Text(missionPlaceText(it), style = MaterialTheme.typography.bodyMedium) }
+                        }
+                    }
+                }
+            }
+            val phase = when (mission.status) {
+                MissionStatus.ACCEPTED_BY_COURIER -> 0
+                MissionStatus.PICKED_UP_FROM_SELLER -> 1
+                MissionStatus.DEPOSITED_AT_RELAY, MissionStatus.HANDED_TO_SEQUO,
+                MissionStatus.DELIVERED_TO_CUSTOMER, MissionStatus.RELEASED_BY_RELAY -> 2
+                else -> null
+            }
+            if (phase != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    repeat(2) { index ->
+                        val color = when {
+                            index == phase -> colors.primary
+                            index < phase -> colors.primary.copy(alpha = 0.62f)
+                            else -> colors.outlineVariant
+                        }
+                        Box(Modifier.weight(1f).height(4.dp).background(color, CircleShape))
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
-private fun RiderMission.pickupSourceLabel(): String =
-    when (pickupSource ?: "MERCHANT".takeIf { merchantSubOrderId != null }) {
-        "SEQUO_CONSOLIDATION" -> appText(RiderText.PickupSourceSequo)
-        "MERCHANT" -> appText(RiderText.PickupSourceMerchant)
-        "RELAY_POINT" -> appText(RiderText.PickupSourceHub)
-        else -> appText(RiderText.NotAvailableYet)
-    }
+private fun DeliveryPinField(deliveryPin: String, enabled: Boolean, onChange: (String) -> Unit) {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    OutlinedTextField(
+        value = deliveryPin,
+        onValueChange = onChange,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(appText(RiderText.DeliveryPin)) },
+        supportingText = { Text(appText(RiderText.DeliveryPinRequired)) },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }),
+        singleLine = true,
+    )
+}
 
 @Composable
-private fun ProofRequirement.label(): String =
-    when (this) {
-        ProofRequirement.SELLER_PICKUP_PROOF -> appText(RiderText.ProofSellerPickup)
-        ProofRequirement.CUSTOMER_DELIVERY_PROOF -> appText(RiderText.ProofCustomerDelivery)
-        ProofRequirement.DELIVERY_PIN -> appText(RiderText.ProofDeliveryPin)
-        ProofRequirement.RELAY_DEPOSIT_PROOF -> appText(RiderText.ProofRelayDeposit)
-        ProofRequirement.PROBLEM_REASON -> appText(RiderText.ProofProblemReason)
+private fun RouteDetails(
+    mission: RiderMission,
+    step: RiderMissionStep,
+    deliveryNote: String,
+    onDeliveryNoteChange: (String) -> Unit,
+    actionsDisabled: Boolean,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        mission.orderReference?.takeIf(String::isNotBlank)?.let { RiderKeyValueRow(appText(RiderText.OrderId), it) }
+        RiderKeyValueRow(appText(RiderText.MissionType), missionModeText(mission.deliveryOptionId, mission.serviceType.name))
+        mission.assignmentWorkforceType?.let { RiderKeyValueRow(appText(RiderText.Workforce), missionWorkforceText(it)) }
+        mission.packageCount.takeIf { it > 0 }?.let { RiderKeyValueRow(appText(RiderText.PackageCount), it.toString()) }
+        if (mission.isInProgress()) {
+            mission.payEstimateCfa()?.let { RiderKeyValueRow(appText(RiderText.OfferEstimatedPay), it.formatCfa()) }
+        }
+        val timing = missionEtaText(mission.etaMinutes, mission.slaLabel)
+        if (timing != appText(RiderText.NotAvailableYet)) RiderKeyValueRow(appText(RiderText.EtaSla), timing)
+        if (step == RiderMissionStep.Pickup && mission.dropoffArea.isNotBlank()) {
+            RiderKeyValueRow(appText(RiderText.DropoffStop), missionPlaceText(mission.dropoffArea))
+        }
+        if (step == RiderMissionStep.HomeDelivery) {
+            mission.customerDeliveryNote?.takeIf { it.isNotBlank() && mission.currentStop == null }?.let {
+                RiderKeyValueRow(appText(RiderText.CustomerDeliveryNote), it)
+            }
+            if (ProofRequirement.DELIVERY_PIN in mission.proofRequirements) {
+                OutlinedTextField(
+                    value = deliveryNote,
+                    onValueChange = onDeliveryNoteChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !actionsDisabled,
+                    label = { Text(appText(RiderText.RouteOptionalDeliveryProof)) },
+                    maxLines = 3,
+                )
+            }
+        }
+        if (step == RiderMissionStep.ReadOnly && mission.status != MissionStatus.PROBLEM_REPORTED && mission.incident?.awaitingOperations != true) {
+            Text(appText(RiderText.RouteOperationsHelp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
-
-private fun RiderMission.displayRouteStops(): List<RouteStop> =
-    routeStops.ifEmpty {
-        pickupStops.mapIndexed { index, stop ->
-            RouteStop(
-                sequence = index + 1,
-                title = stop.title,
-                area = stop.area,
-                detail = merchantSubOrderId ?: serviceType.name,
-                completed = stop.completed,
-            )
-        } + RouteStop(
-            sequence = pickupStops.size + 1,
-            title = dropoffStop.title,
-            area = dropoffStop.area,
-            detail = destinationType.name,
-            completed = dropoffStop.completed,
-        )
-    }
-
-private val problemReportableStatuses = setOf(
-    MissionStatus.ACCEPTED_BY_COURIER,
-    MissionStatus.PICKED_UP_FROM_SELLER,
-    MissionStatus.DEPOSITED_AT_RELAY,
-)
-
-private fun RiderMission.canConfirmDropoff(deliveryPin: String): Boolean =
-    status == MissionStatus.PICKED_UP_FROM_SELLER && destinationType != MissionDestinationType.SEQUO_CONSOLIDATION &&
-        (destinationType != MissionDestinationType.CUSTOMER_ADDRESS ||
-            ProofRequirement.DELIVERY_PIN !in proofRequirements ||
-            deliveryPin.length == MaxDeliveryPinLength)
+}
 
 private fun sanitizePickupText(input: String, maxLength: Int): String =
     input
@@ -562,17 +702,7 @@ private fun sanitizePickupText(input: String, maxLength: Int): String =
 private fun Char.isAllowedPickupTextChar(): Boolean =
     isLetterOrDigit() || isWhitespace() || this in ".,'!?;:-()/+"
 
-private fun sanitizeCode(input: String, maxLength: Int): String =
-    input.filter(Char::isDigit).take(maxLength)
-
-private fun sanitizePackageCode(input: String): String =
-    input.filter { it.isLetterOrDigit() || it in "-_" }.take(MaxPackageCodeLength)
-
-private fun String.formatCount(count: Int, max: Int): String =
-    replace("%1\$s", count.toString()).replace("%2\$s", max.toString())
-
 private const val MaxCustodyNoteLength = 120
 private const val MaxPickupReasonLength = 100
 private const val MaxDeliveryPinLength = 6
-private const val MaxPackageCodeLength = 32
-private const val MaxLockerSlotLength = 24
+private const val MaxLockerSlotLength = 32

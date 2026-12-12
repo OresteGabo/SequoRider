@@ -49,15 +49,11 @@ enum class MissionDestinationType {
 
 enum class ProofRequirement {
     SELLER_PICKUP_PROOF,
+    OPERATOR_PICKUP_HANDOFF,
     CUSTOMER_DELIVERY_PROOF,
     DELIVERY_PIN,
     RELAY_DEPOSIT_PROOF,
     PROBLEM_REASON,
-}
-
-enum class CourierAvailabilityStatus {
-    ACTIVE,
-    PAUSED,
 }
 
 enum class PayoutStatus {
@@ -80,6 +76,14 @@ enum class PayoutEntryStatus {
     PAID,
     CORRECTED,
     REVIEW_REQUIRED,
+}
+
+internal enum class RiderPayWorkforce { Independent, Salaried, Unknown }
+
+internal fun String?.riderPayWorkforce(): RiderPayWorkforce = when (this?.trim()?.uppercase()) {
+    "FREELANCER", "INDEPENDENT" -> RiderPayWorkforce.Independent
+    "SEQUO_SALARIED", "SEQUOSALARIED", "SALARIED" -> RiderPayWorkforce.Salaried
+    else -> RiderPayWorkforce.Unknown
 }
 
 data class RiderProfile(
@@ -132,9 +136,39 @@ data class RiderMission(
     val publicReference: String? = null,
     val orderReference: String? = null,
     val merchantSubOrderReference: String? = null,
+    val offerAttempt: Long? = null,
+    val assignmentAttempt: Long? = null,
+    val currentStop: RiderStopLocation? = null,
+    val pickupReference: String? = null,
+    val operatorPickupRequired: Boolean = false,
+    val relayParcelReference: String? = null,
+    val consolidationReceipt: RiderConsolidationReceipt? = null,
+    val incident: RiderIncident? = null,
 ) {
     val displayReference: String get() = publicReference?.takeIf(String::isNotBlank) ?: code
     val displayOrderReference: String get() = orderReference?.takeIf(String::isNotBlank) ?: orderId
+}
+
+internal fun RiderMission.payEstimateCfa(): Int? =
+    expectedPayoutCfa?.takeIf { it >= 0 && assignmentWorkforceType.riderPayWorkforce() != RiderPayWorkforce.Salaried }
+
+data class RiderConsolidationReceipt(
+    val packageReference: String?,
+    val awaitingOperationsReceipt: Boolean,
+)
+
+data class RiderStopLocation(
+    val address: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val contactPhone: String? = null,
+)
+
+internal fun RiderMission.isInProgress(): Boolean = when (status) {
+    MissionStatus.ACCEPTED_BY_COURIER, MissionStatus.PICKED_UP_FROM_SELLER -> true
+    MissionStatus.PROBLEM_REPORTED -> !courierId.isNullOrBlank() || acceptedAt != null || pickupAt != null || incident?.awaitingOperations == true
+    MissionStatus.CANCELLED -> incident?.awaitingOperations == true
+    else -> false
 }
 
 data class PickupStop(
@@ -161,16 +195,18 @@ data class RouteStop(
     val completed: Boolean,
 )
 
-data class CourierAvailabilityState(
-    val courierId: String,
-    val status: CourierAvailabilityStatus,
-    val paused: Boolean,
-    val pausedReason: String?,
-    val pausedBy: String?,
-    val pausedAt: String?,
-    val pausedUntil: String?,
-    val updatedAt: String?,
+data class RiderWorkAvailability(
+    val canTakeNewWork: Boolean,
+    val reason: RiderWorkBlockReason?,
 )
+
+enum class RiderWorkBlockReason {
+    ACCOUNT_UNAVAILABLE,
+    PAUSED,
+    WORKFORCE_UNSET,
+    VEHICLE_UNSUPPORTED,
+    AT_CAPACITY,
+}
 
 data class RiderRoutePlan(
     val routeId: String,
@@ -236,17 +272,20 @@ enum class RiderNotificationSeverity {
 
 enum class RiderNotificationEventType {
     RIDER_MISSION_OFFERED,
+    RIDER_MISSION_UPDATED,
     RIDER_ACCEPTED_MISSION,
     RIDER_PICKED_UP,
     RIDER_ARRIVED,
     DELIVERY_PROBLEM_REPORTED,
     MISSING_DEPOT_BLOCKED_TOUR,
     PAYOUT_SENT,
+    OTHER,
 }
 
 enum class RiderNotificationPreferenceEventType {
     ALL,
     RIDER_MISSION_OFFERED,
+    RIDER_MISSION_UPDATED,
     RIDER_ACCEPTED_MISSION,
     RIDER_PICKED_UP,
     RIDER_ARRIVED,
@@ -267,10 +306,15 @@ data class RiderNotification(
     val readAt: String? = null,
     val archivedAt: String? = null,
     val createdAt: String,
+    val missionTarget: RiderNotificationMissionTarget? = null,
+    val deliveredInApp: Boolean = true,
 ) {
     val unread: Boolean get() = readAt == null
     val archived: Boolean get() = archivedAt != null
+    val showsUnreadBadge: Boolean get() = deliveredInApp && unread && !archived
 }
+
+data class RiderNotificationMissionTarget(val missionId: String, val offerAttempt: Long? = null)
 
 data class RiderNotificationPreference(
     val id: String? = null,

@@ -3,9 +3,17 @@ package dev.orestegabo.sequorider.ui.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import dev.orestegabo.sequo.design.SequoActionButton as Button
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -21,8 +29,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoPageHeader
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.orestegabo.sequorider.core.auth.AuthApiClient
 import dev.orestegabo.sequorider.core.auth.AuthApiException
 import dev.orestegabo.sequorider.core.auth.AuthRepository
@@ -37,6 +50,23 @@ import dev.orestegabo.sequorider.core.auth.rememberSecureTokenStorage
 import dev.orestegabo.sequorider.core.missions.DemoMissionRepository
 import dev.orestegabo.sequorider.core.missions.NetworkRiderMissionRepository
 import dev.orestegabo.sequorider.core.missions.RiderMissionApiClient
+import dev.orestegabo.sequorider.core.missions.RiderMissionApiException
+import dev.orestegabo.sequorider.core.missions.RiderDeliveryUnconfirmedException
+import dev.orestegabo.sequorider.core.missions.RiderRelayDepositUnconfirmedException
+import dev.orestegabo.sequorider.core.missions.RiderProblemReportResult
+import dev.orestegabo.sequorider.core.missions.RiderProblemUnconfirmedException
+import dev.orestegabo.sequorider.core.missions.RiderOfferAcceptance
+import dev.orestegabo.sequorider.core.missions.RiderPickupUnconfirmedException
+import dev.orestegabo.sequorider.core.missions.matchesRouteScope
+import dev.orestegabo.sequorider.core.missions.routeSummaryFor
+import dev.orestegabo.sequorider.core.missions.acceptWithReadback
+import dev.orestegabo.sequorider.core.missions.completePickupWithReadback
+import dev.orestegabo.sequorider.core.missions.completeCustomerDeliveryWithReadback
+import dev.orestegabo.sequorider.core.missions.completeRelayDepositWithReadback
+import dev.orestegabo.sequorider.core.missions.fieldProblemReport
+import dev.orestegabo.sequorider.core.missions.reportProblemWithReadback
+import dev.orestegabo.sequorider.core.missions.confirmsAcceptance
+import dev.orestegabo.sequorider.core.missions.expectedMerchantPickupCount
 import dev.orestegabo.sequorider.core.notifications.DemoRiderNotificationsRepository
 import dev.orestegabo.sequorider.core.notifications.NetworkRiderNotificationsRepository
 import dev.orestegabo.sequorider.core.notifications.RiderNotificationsApiClient
@@ -44,7 +74,9 @@ import dev.orestegabo.sequorider.core.notifications.RiderNotificationsRepository
 import dev.orestegabo.sequorider.core.payout.DemoPayoutRepository
 import dev.orestegabo.sequorider.core.payout.NetworkRiderPayoutRepository
 import dev.orestegabo.sequorider.core.payout.RiderPayoutApiClient
-import dev.orestegabo.sequorider.core.network.SequoApiException
+import dev.orestegabo.sequorider.core.network.NetworkConfig
+import dev.orestegabo.sequorider.core.network.RiderActionNeedsRetryException
+import dev.orestegabo.sequorider.core.network.defaultNetworkJson
 import dev.orestegabo.sequorider.model.PayoutSummary
 import dev.orestegabo.sequorider.feature.auth.RiderAuthScreen
 import dev.orestegabo.sequorider.feature.settings.AccountSettingsScreen
@@ -53,29 +85,54 @@ import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
+import dev.orestegabo.sequorider.feature.settings.missionModeText
 import dev.orestegabo.sequorider.model.DemoRiderData
+import dev.orestegabo.sequorider.model.MissionDestinationType
+import dev.orestegabo.sequorider.model.MissionServiceType
+import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.PayoutHistoryItem
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.model.RiderProblemDraft
+import dev.orestegabo.sequorider.model.RiderProblemReceipt
+import dev.orestegabo.sequorider.model.RiderReleasedAssignment
 import dev.orestegabo.sequorider.model.RiderNotification
 import dev.orestegabo.sequorider.model.RiderNotificationPreference
 import dev.orestegabo.sequorider.model.RiderNotificationPreferenceEventType
 import dev.orestegabo.sequorider.model.RiderSection
+import dev.orestegabo.sequorider.model.RiderWorkAvailability
+import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.ui.chrome.RiderBottomBar
+import dev.orestegabo.sequorider.ui.chrome.RiderBottomBarAppearance
+import dev.orestegabo.sequorider.ui.chrome.RiderTopBar
 import dev.orestegabo.sequorider.ui.chrome.label
 import dev.orestegabo.sequorider.ui.history.HistoryScreen
+import dev.orestegabo.sequorider.ui.missions.MissionFilter
+import dev.orestegabo.sequorider.ui.missions.MissionOfferScreen
 import dev.orestegabo.sequorider.ui.missions.MissionsScreen
 import dev.orestegabo.sequorider.ui.navigation.RiderBackHandler
 import dev.orestegabo.sequorider.ui.navigation.riderBackDestination
 import dev.orestegabo.sequorider.ui.payout.PayoutScreen
 import dev.orestegabo.sequorider.ui.route.ActiveRouteScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
 import dev.orestegabo.sequorider.core.network.riderWorkspaceScope
 import dev.orestegabo.sequorider.core.network.riderRequest
 import dev.orestegabo.sequorider.core.network.riderAccessDenied
 import dev.orestegabo.sequorider.core.auth.DevelopmentRiderAccess
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import dev.orestegabo.sequorider.platform.rememberRiderActiveMissionStore
+import dev.orestegabo.sequorider.platform.rememberRiderConnectivity
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +142,8 @@ fun SequoRiderShell(
     modifier: Modifier = Modifier,
 ) {
     var currentSection by remember { mutableStateOf(RiderSection.Missions) }
+    val activeMissionStore = rememberRiderActiveMissionStore()
+    val connectivity = rememberRiderConnectivity()
     val languagePreferences = rememberRiderLanguagePreferences()
     var language by remember(languagePreferences) { mutableStateOf(languagePreferences.load()) }
     val deviceId = rememberAuthDeviceId()
@@ -108,28 +167,29 @@ fun SequoRiderShell(
         displayName = signedInUser?.displayName.orEmpty(),
         fleetClass = null, availability = null, serviceZone = "", payoutProvider = null, kycApproved = null,
     )
-    val missionRepository = remember(signedInUser, accessToken, useLocalDemo) {
+    val riderSession = remember(authRepository, accessToken) { authRepository.requestSession(accessToken) }
+    val missionRepository = remember(signedInUser, riderSession, useLocalDemo) {
         if (!useLocalDemo) {
             NetworkRiderMissionRepository(
-                RiderMissionApiClient(accessTokenProvider = { accessToken }),
+                RiderMissionApiClient(riderSession),
             )
         } else {
             DemoMissionRepository()
         }
     }
-    val payoutRepository = remember(signedInUser, accessToken, useLocalDemo) {
+    val payoutRepository = remember(signedInUser, riderSession, useLocalDemo) {
         if (!useLocalDemo) {
             NetworkRiderPayoutRepository(
-                RiderPayoutApiClient(accessTokenProvider = { accessToken }),
+                RiderPayoutApiClient(riderSession),
             )
         } else {
             DemoPayoutRepository()
         }
     }
-    val notificationsRepository: RiderNotificationsRepository = remember(signedInUser, accessToken, useLocalDemo) {
+    val notificationsRepository: RiderNotificationsRepository = remember(signedInUser, riderSession, useLocalDemo) {
         if (!useLocalDemo) {
             NetworkRiderNotificationsRepository(
-                RiderNotificationsApiClient(accessTokenProvider = { accessToken }),
+                RiderNotificationsApiClient(riderSession),
             )
         } else {
             DemoRiderNotificationsRepository(DemoRiderData.notifications)
@@ -145,12 +205,28 @@ fun SequoRiderShell(
         }
     }
     var missions by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(if (useLocalDemo) DemoRiderData.missions else emptyList<RiderMission>()) }
+    var workAvailability by remember(missionRepository) { mutableStateOf<RiderWorkAvailability?>(null) }
+    var chosenMissionFilter by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<MissionFilter?>(null) }
+    var missionRefreshJob by remember(missionRepository) { mutableStateOf<Job?>(null) }
     var missionsLoading by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var missionsAccessDenied by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var missionsOffline by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
+    var networkAvailable by remember(missionRepository) { mutableStateOf<Boolean?>(null) }
+    var missionListConfirmed by remember(missionRepository) { mutableStateOf(useLocalDemo) }
     var missionActionInProgressId by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<String?>(null) }
-    var missionActionFailed by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
-    var selectedMissionId by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<String?>(null) }
+    var missionActionError by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<RiderText?>(null) }
+    var missionActionStatus by remember(missionRepository) { mutableStateOf<RiderText?>(null) }
+    var selectedMissionId by remember(missionRepository, activeMissionStore) {
+        mutableStateOf(signedInUser?.id?.takeUnless { useLocalDemo }?.let(activeMissionStore::read))
+    }
+    var selectedOffer by remember(missionRepository) { mutableStateOf<OfferSelection?>(null) }
+    var declinedOffer by remember(missionRepository) { mutableStateOf<DeclinedOffer?>(null) }
+    var pendingAcceptance by remember(missionRepository) { mutableStateOf<OfferAcceptanceAttempt?>(null) }
+    var pendingCancellation by remember(missionRepository) { mutableStateOf<MissionCancellationAttempt?>(null) }
+    var trackedProblem by remember(missionRepository) { mutableStateOf<TrackedProblem?>(null) }
+    var releasedAssignment by remember(missionRepository) { mutableStateOf<RiderReleasedAssignment?>(null) }
+    var detailRetry by remember(missionRepository) { mutableStateOf(0) }
+    var detailReadNeedsRetry by remember(missionRepository) { mutableStateOf(false) }
     var payoutSummary by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<PayoutSummary?>(if (useLocalDemo) DemoRiderData.payoutSummary else null) }
     var payoutHistory by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(if (useLocalDemo) DemoRiderData.payoutHistory else emptyList<PayoutHistoryItem>()) }
     var payoutLoading by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
@@ -160,25 +236,85 @@ fun SequoRiderShell(
     var notifications by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(if (useLocalDemo) DemoRiderData.notifications else emptyList<RiderNotification>()) }
     var notificationPreference by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(RiderNotificationPreference()) }
     var notificationRefreshJob by remember(notificationsRepository) { mutableStateOf<Job?>(null) }
+    var notificationPreferenceLoaded by remember(notificationsRepository) { mutableStateOf(false) }
+    var notificationWriteInProgress by remember(notificationsRepository) { mutableStateOf(false) }
     var notificationsLoading by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var notificationsAccessDenied by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var notificationsOffline by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var notificationActionFailed by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var notificationPreferenceSaved by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var includeArchivedNotifications by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
-    var authLoading by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
+    var openInboxRequest by remember(notificationsRepository) { mutableStateOf(0) }
+    var authLoading by remember(authRepository) { mutableStateOf(true) }
+    var authError by remember { mutableStateOf<RiderText?>(null) }
+    var canRetrySavedSession by remember { mutableStateOf(false) }
     var fixtureAccess by remember(authRepository) { mutableStateOf(DevelopmentRiderAccess()) }
 
-    LaunchedEffect(authRepository) {
+    fun exitAccount() {
+        if (useLocalDemo) {
+            useLocalDemo = false
+            currentSection = RiderSection.Missions
+            return
+        }
+        if (authLoading) return
+
         authLoading = true
-        riderRequest { authRepository.restoreSavedSession() }
-            .onSuccess { user ->
-                signedInUser = user
-                accessToken = sessionStore.get()?.accessToken
+        authError = null
+        canRetrySavedSession = false
+        val signOutFromGoogle = signedInUser?.provider.equals("GOOGLE", ignoreCase = true)
+        workspaceScope.cancel()
+        signedInUser = null
+        accessToken = null
+        currentSection = RiderSection.Missions
+        scope.launch {
+            try {
+                riderRequest { authRepository.logout() }
+                    .onFailure { authError = RiderText.AuthSignOutFailed }
+                if (signOutFromGoogle) riderRequest { onGoogleSignOut() }
+            } finally {
+                authLoading = false
             }
-            .onFailure { error -> authError = userFacingAuthError(error, language) }
-        authLoading = false
+        }
+    }
+
+    suspend fun openRiderWorkspace(user: CurrentUser) {
+        val savedToken = sessionStore.get()?.accessToken
+            ?: throw AuthApiException(401, AuthUserMessage.SessionRestoreFailed)
+        currentCoroutineContext().ensureActive()
+        accessToken = savedToken
+        currentSection = if (activeMissionStore.read(user.id) != null) RiderSection.ActiveRoute else RiderSection.Missions
+        signedInUser = user
+        canRetrySavedSession = false
+    }
+
+    suspend fun restoreRiderWorkspace() {
+        authError = null
+        try {
+            riderRequest {
+                val savedUser = authRepository.restoreSavedSession()
+                if (savedUser != null) openRiderWorkspace(savedUser)
+                canRetrySavedSession = false
+            }.onFailure { error ->
+                canRetrySavedSession = (error as? AuthApiException)?.statusCode !in setOf(401, 403, 404)
+                authError = if (canRetrySavedSession) RiderText.AuthRestoreFailed else userFacingAuthError(error)
+            }
+        } finally {
+            authLoading = false
+        }
+    }
+
+    LaunchedEffect(authRepository) { restoreRiderWorkspace() }
+
+    LaunchedEffect(authRepository, workspaceScope) {
+        authRepository.sessionEnd.collect { end ->
+            if (end == null || end.originToken != accessToken) return@collect
+            workspaceScope.cancel()
+            authError = authMessageText(end.message)
+            canRetrySavedSession = false
+            signedInUser = null
+            accessToken = null
+            currentSection = RiderSection.Missions
+        }
     }
 
     LaunchedEffect(authRepository) {
@@ -191,110 +327,523 @@ fun SequoRiderShell(
         if (missionsAccessDenied) missions = emptyList()
     }
 
+    fun selectActiveRoute(mission: RiderMission) {
+        selectedMissionId = mission.id
+        if (mission.isInProgress() && !mission.courierId.isNullOrBlank() && !useLocalDemo) {
+            signedInUser?.id?.let { activeMissionStore.write(it, mission.id) }
+        }
+    }
+
+    fun forgetActiveRoute(missionId: String) {
+        val accountId = signedInUser?.id?.takeUnless { useLocalDemo } ?: return
+        if (activeMissionStore.read(accountId) == missionId) activeMissionStore.write(accountId, null)
+    }
+
+    fun openConfirmedAssignment(assignment: RiderMission, attempt: OfferAcceptanceAttempt) {
+        if (currentSection == RiderSection.Missions && selectedOffer == attempt.offerSelection) {
+            selectActiveRoute(assignment)
+            selectedOffer = null
+            missionActionError = null
+            currentSection = RiderSection.ActiveRoute
+        }
+    }
+
+    fun confirmCancellation(attempt: MissionCancellationAttempt) {
+        forgetActiveRoute(attempt.missionId)
+        val route = if (selectedMissionId != null) {
+            missions.firstOrNull { it.id == selectedMissionId && it.isInProgress() }
+        } else {
+            missions.singleOrNull { it.isInProgress() }
+        }
+        val routeWasReleased = route?.matchesCancellation(attempt)
+            ?: (selectedMissionId == attempt.missionId || selectedMissionId == null)
+        if (currentSection == RiderSection.ActiveRoute && routeWasReleased) {
+            selectedMissionId = null
+            currentSection = RiderSection.Missions
+        }
+        missions = missions.filterNot { it.matchesCancellation(attempt) }
+        pendingCancellation = null
+        missionActionError = null
+        missionActionStatus = RiderText.MissionCancellationConfirmed
+    }
+
+    suspend fun reconcileCancellation() {
+        val attempt = pendingCancellation ?: return
+        val confirmed = riderRequest {
+            missionRepository.hasCancellationReceipt(attempt.missionId, attempt.assignmentAttempt)
+        }.getOrNull()
+        if (confirmed == true) confirmCancellation(attempt)
+    }
+
+    fun applyProblemReceipt(tracked: TrackedProblem, receipt: RiderProblemReceipt) {
+        if (selectedMissionId != tracked.missionId || trackedProblem?.missionId != tracked.missionId) return
+        trackedProblem = tracked.copy(unconfirmedDraft = null)
+        missionActionError = null
+        if (receipt.assignmentReleased) {
+            forgetActiveRoute(tracked.missionId)
+            releasedAssignment = RiderReleasedAssignment(tracked.reference, receipt.incident)
+            missionActionStatus = null
+        } else {
+            missionActionStatus = RiderText.FieldReportRecorded
+        }
+    }
+
+    suspend fun reloadMissionList(): List<RiderMission>? =
+        riderRequest { missionRepository.listMissions(profile.riderId) }
+            .onSuccess { latest ->
+                missions = latest
+                missionListConfirmed = true
+                missionsOffline = networkAvailable == false
+                missionsAccessDenied = false
+                pendingAcceptance?.let { attempt ->
+                    pendingAcceptance = null
+                    val assigned = latest.firstOrNull { it.confirmsAcceptance(attempt.missionId) }
+                    if (assigned != null) {
+                        openConfirmedAssignment(assigned, attempt)
+                    } else if (latest.none { it.id == attempt.missionId && it.status == MissionStatus.OFFERED_TO_COURIER }) {
+                        missionActionError = RiderText.OfferUnavailable
+                    }
+                }
+                val issue = trackedProblem
+                if (issue != null && currentSection == RiderSection.ActiveRoute && selectedMissionId == issue.missionId) {
+                    val assigned = latest.firstOrNull { it.id == issue.missionId && it.courierId == issue.courierId }
+                    if (assigned != null && releasedAssignment != null) {
+                        releasedAssignment = null
+                        trackedProblem = null
+                    } else if (releasedAssignment == null && (assigned == null || issue.unconfirmedDraft != null)) {
+                        riderRequest { missionRepository.getProblemReceipt(issue.missionId, issue.idempotencyKey) }
+                            .getOrNull()?.let { applyProblemReceipt(issue, it) }
+                    }
+                }
+            }
+            .onFailure(::missionReadFailed)
+            .getOrNull()
+
+    suspend fun reloadWorkAvailability() {
+        if (!useLocalDemo) {
+            workAvailability = riderRequest { missionRepository.workAvailability() }.getOrNull()
+        }
+    }
+
     fun notificationReadFailed(error: Throwable) {
         notificationsOffline = true
         notificationsAccessDenied = riderAccessDenied(error)
-        if (notificationsAccessDenied) notifications = emptyList()
+        if (notificationsAccessDenied) {
+            notifications = emptyList()
+            notificationPreferenceLoaded = false
+        }
     }
 
-    fun refreshMissions(showLoading: Boolean = true) {
-        if ((!useLocalDemo && signedInUser == null) || missionActionInProgressId != null) return
-        workspaceScope.launch {
-            if (showLoading) missionsLoading = true
-            missionActionFailed = false
-            riderRequest { missionRepository.listMissions(profile.riderId) }
-                .onSuccess { latest ->
-                    missions = latest
-                    missionsOffline = false
-                    missionsAccessDenied = false
-                }
-                .onFailure(::missionReadFailed)
-            missionsLoading = false
-        }
+    fun refreshMissions(showLoading: Boolean = true, requestScope: CoroutineScope = workspaceScope): Job? {
+        if ((!useLocalDemo && signedInUser == null) || missionActionInProgressId != null) return null
+        if (networkAvailable == false) return null
+        missionRefreshJob?.takeIf { it.isActive }?.let { return it }
+
+        return requestScope.launch {
+            if (showLoading) {
+                missionsLoading = true
+                missionActionError = pendingCancellation?.let { RiderText.MissionCancellationUnconfirmed }
+                missionActionStatus = null
+            }
+            launch { reloadWorkAvailability() }
+            try {
+                val latest = reloadMissionList()
+                if (latest != null && (showLoading || detailReadNeedsRetry)) detailRetry++
+                if (showLoading) reconcileCancellation()
+            } finally {
+                if (showLoading) missionsLoading = false
+            }
+        }.also { missionRefreshJob = it }
     }
 
     fun refreshPayout() { payoutRefresh++ }
 
-    fun refreshNotifications(showLoading: Boolean = true) {
-        if (!useLocalDemo && signedInUser == null) return
+    fun refreshNotifications(
+        showLoading: Boolean = true,
+        refreshPreference: Boolean = showLoading,
+        requestScope: CoroutineScope = workspaceScope,
+    ) {
+        if ((!useLocalDemo && signedInUser == null) || notificationWriteInProgress || networkAvailable == false) return
+        if (!showLoading && notificationRefreshJob?.isActive == true) return
         notificationRefreshJob?.cancel()
-        notificationRefreshJob = workspaceScope.launch {
-            if (showLoading) notificationsLoading = true
-            notificationActionFailed = false
-            notificationPreferenceSaved = false
-            riderRequest { notificationsRepository.inbox(includeArchivedNotifications) }
-                .onSuccess { latest ->
-                    notifications = latest
-                    notificationsOffline = false
-                    notificationsAccessDenied = false
+        val refresh = requestScope.launch(start = CoroutineStart.LAZY) {
+            notificationsLoading = showLoading
+            if (showLoading) {
+                notificationActionFailed = false
+                notificationPreferenceSaved = false
+            }
+            try {
+                riderRequest { notificationsRepository.inbox(includeArchivedNotifications) }
+                    .onSuccess { latest ->
+                        notifications = latest
+                        notificationsOffline = false
+                        notificationsAccessDenied = false
+                    }
+                    .onFailure(::notificationReadFailed)
+                if (refreshPreference) {
+                    riderRequest { notificationsRepository.effectivePreference(RiderNotificationPreferenceEventType.RIDER_MISSION_OFFERED) }
+                        .onSuccess { preference ->
+                            notificationPreference = preference
+                            notificationPreferenceLoaded = true
+                        }
+                        .onFailure {
+                            notificationPreferenceLoaded = false
+                            if (riderAccessDenied(it)) notificationReadFailed(it)
+                        }
                 }
-                .onFailure(::notificationReadFailed)
-            riderRequest { notificationsRepository.effectivePreference(RiderNotificationPreferenceEventType.RIDER_MISSION_OFFERED) }
-                .onSuccess { preference ->
-                    notificationPreference = preference.copy(eventType = RiderNotificationPreferenceEventType.ALL)
-                }
-                .onFailure { if (riderAccessDenied(it)) notificationReadFailed(it) }
-            notificationsLoading = false
+            } finally {
+                if (currentCoroutineContext()[Job] == notificationRefreshJob) notificationsLoading = false
+            }
         }
+        notificationRefreshJob = refresh
+        refresh.start()
     }
 
     fun replaceNotification(updated: RiderNotification) {
         notifications = notifications.map { if (it.id == updated.id) updated else it }
     }
 
-    fun handleNotificationAction(
-        notification: RiderNotification,
-        action: suspend (String) -> RiderNotification,
-    ) {
-        if (notificationsAccessDenied || notificationsOffline || notificationsLoading) return
+    fun updateNotifications(action: suspend () -> Unit) {
+        if (notificationsAccessDenied || notificationsOffline || notificationsLoading || notificationWriteInProgress) return
+        notificationWriteInProgress = true
+        notificationRefreshJob?.cancel()
         workspaceScope.launch {
             notificationActionFailed = false
             notificationPreferenceSaved = false
-            riderRequest { action(notification.id) }
-                .onSuccess { updated -> replaceNotification(updated) }
-                .onFailure {
+            try {
+                riderRequest { action() }.onFailure {
                     notificationActionFailed = true
                     if (riderAccessDenied(it)) notificationReadFailed(it)
                 }
+            } finally {
+                notificationWriteInProgress = false
+            }
         }
     }
 
+    fun handleNotificationAction(notification: RiderNotification, action: suspend (String) -> RiderNotification) {
+        updateNotifications { replaceNotification(action(notification.id)) }
+    }
+
     fun saveNotificationPreference(preference: RiderNotificationPreference) {
-        if (notificationsAccessDenied || notificationsOffline || notificationsLoading) return
+        if (!notificationPreferenceLoaded) return
+        updateNotifications {
+            notificationPreference = notificationsRepository.savePreference(preference)
+            notificationPreferenceSaved = true
+        }
+    }
+
+    fun openNotificationMission(notification: RiderNotification) {
+        val target = notification.missionTarget ?: return
+        if (notifications.none { it.id == notification.id } || notificationsAccessDenied ||
+            notificationsOffline || notificationsLoading || missionActionInProgressId != null
+        ) return
+        val offerAttempt = target.offerAttempt
+        if (notification.unread) handleNotificationAction(notification, notificationsRepository::markRead)
+        selectedOffer = null
+        missionActionError = null
+        currentSection = RiderSection.Missions
         workspaceScope.launch {
-            notificationActionFailed = false
-            notificationPreferenceSaved = false
-            riderRequest { notificationsRepository.savePreference(preference) }
-                .onSuccess { updated ->
-                    notificationPreference = updated.copy(eventType = RiderNotificationPreferenceEventType.ALL)
-                    notificationPreferenceSaved = true
+            val refresh = refreshMissions()
+            refresh?.join()
+            currentCoroutineContext().ensureActive()
+            if (currentSection != RiderSection.Missions || selectedOffer != null) return@launch
+            if (refresh == null || missionsOffline || !missionListConfirmed) {
+                missionActionError = if (missionsAccessDenied) RiderText.MissionReadDenied else RiderText.OfflineMissions
+            } else if (offerAttempt != null) {
+                val selection = OfferSelection(target.missionId, offerAttempt)
+                if (missions.any { it.matchesOffer(selection) }) selectedOffer = selection
+                else missionActionError = RiderText.OfferUnavailable
+            } else {
+                val route = missions.routeSummaryFor(target.missionId)
+                if (route == null) missionActionError = RiderText.RouteNoLongerAvailable
+                else {
+                    if (trackedProblem?.missionId != route.id || releasedAssignment != null) trackedProblem = null
+                    releasedAssignment = null
+                    selectActiveRoute(route)
+                    currentSection = RiderSection.ActiveRoute
                 }
-                .onFailure {
-                    notificationActionFailed = true
-                    if (riderAccessDenied(it)) notificationReadFailed(it)
-                }
+            }
         }
     }
 
     fun acceptMission(mission: RiderMission) {
-        if (missionActionInProgressId != null || missionsOffline || missionsLoading) return
+        if (missionActionInProgressId != null || missionsOffline || missionsLoading || !missionListConfirmed ||
+            mission.status != MissionStatus.OFFERED_TO_COURIER
+        ) return
+        val attempt = OfferAcceptanceAttempt(mission.id, selectedOffer)
         missionActionInProgressId = mission.id
+        pendingAcceptance = null
+        missionRefreshJob?.cancel()
         workspaceScope.launch {
             try {
-                missionActionFailed = false
-                riderRequest { missionRepository.acceptMission(mission.id) }
-                    .onSuccess { updated ->
-                        missions = missions.replaceMission(updated)
-                        selectedMissionId = updated.id
-                        missionsOffline = false
-                        riderRequest { missionRepository.listMissions(profile.riderId) }
-                            .onSuccess { latest -> missions = latest; missionsAccessDenied = false }
-                            .onFailure(::missionReadFailed)
+                missionActionError = null
+                missionActionStatus = null
+                val outcome = missionRepository.acceptWithReadback(attempt.missionId)
+                launch { reloadWorkAvailability() }
+                val latest = reloadMissionList()
+                val assigned = if (latest != null) {
+                    latest.firstOrNull { it.confirmsAcceptance(attempt.missionId) }
+                } else if (!missionsAccessDenied) {
+                    (outcome as? RiderOfferAcceptance.Assigned)?.mission
+                } else null
+
+                if (assigned != null) {
+                    if (latest == null) missions = listOf(assigned) + missions.filterNot { it.id == assigned.id }
+                    openConfirmedAssignment(assigned, attempt)
+                } else {
+                    val rejection = outcome as? RiderOfferAcceptance.NotAssigned
+                    val offerAvailable = latest?.any { it.id == mission.id && it.status == MissionStatus.OFFERED_TO_COURIER }
+                        ?: rejection?.offerAvailable
+                    val reason = rejection?.rejection?.let(::missionActionText)?.takeUnless { it == RiderText.MissionActionFailed }
+                    missionActionError = when {
+                        offerAvailable == false -> RiderText.OfferUnavailable
+                        reason != null -> reason
+                        else -> RiderText.OfferAcceptanceUnconfirmed
                     }
-                    .onFailure {
-                        missionActionFailed = true
-                        if (riderAccessDenied(it)) missionReadFailed(it)
+                    if (latest == null && !missionsAccessDenied && offerAvailable != false) {
+                        pendingAcceptance = attempt
                     }
+                }
+            } finally {
+                missionActionInProgressId = null
+            }
+        }
+    }
+
+    fun declineOffer(mission: RiderMission) {
+        val attempt = mission.offerAttempt ?: return
+        val selection = OfferSelection(mission.id, attempt)
+        if (missionActionInProgressId != null || missionsOffline || missionsLoading || !missionListConfirmed || selectedOffer != selection ||
+            missions.none { it.matchesOffer(selection) }) return
+
+        missionActionInProgressId = mission.id
+        missionRefreshJob?.cancel()
+        workspaceScope.launch {
+            try {
+                missionActionError = null
+                missionActionStatus = null
+                val response = riderRequest { missionRepository.declineOffer(mission.id, attempt) }
+                if (response.isSuccess) {
+                    declinedOffer = DeclinedOffer(selection, mission.deliveryOptionId, mission.serviceType)
+                    missions = missions.filterNot { it.matchesOffer(selection) }
+                }
+                launch { reloadWorkAvailability() }
+                val latest = reloadMissionList()
+                val rejection = response.exceptionOrNull()
+                if (rejection != null) {
+                    val statusCode = (rejection as? RiderMissionApiException)?.statusCode
+                    missionActionError = when {
+                        statusCode in setOf(403, 404, 409) || latest?.none { it.matchesOffer(selection) } == true ->
+                            RiderText.OfferUnavailable
+                        else -> RiderText.DeclineUnconfirmed
+                    }
+                }
+            } finally {
+                missionActionInProgressId = null
+            }
+        }
+    }
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, missionRepository, profile.riderId, connectivity) {
+        if (useLocalDemo) {
+            refreshNotifications(showLoading = false, refreshPreference = true, requestScope = this)
+            refreshMissions(requestScope = this)?.join()
+        } else {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch {
+                    connectivity.collect { available ->
+                        val wasAvailable = networkAvailable
+                        networkAvailable = available
+                        if (!available) {
+                            missionsOffline = true
+                            notificationsOffline = true
+                        } else if (signedInUser == null) {
+                            if (canRetrySavedSession && !authLoading) {
+                                authLoading = true
+                                restoreRiderWorkspace()
+                            }
+                        } else if (wasAvailable == false || missionsOffline) {
+                            refreshNotifications(showLoading = false, refreshPreference = true, requestScope = this)
+                            refreshMissions(requestScope = this)?.join()
+                        }
+                    }
+                }
+                if (signedInUser != null) {
+                    refreshNotifications(showLoading = false, refreshPreference = true, requestScope = this)
+                    refreshMissions(requestScope = this)?.join()
+                    while (isActive) {
+                        delay(MissionRefreshIntervalMillis)
+                        refreshNotifications(showLoading = false, refreshPreference = !notificationPreferenceLoaded, requestScope = this)
+                        refreshMissions(showLoading = false, requestScope = this)?.join()
+                    }
+                }
+            }
+        }
+    }
+
+    val viewingPayout = currentSection == RiderSection.Payout
+    val payoutNetworkUnavailable = networkAvailable == false
+    LaunchedEffect(lifecycle, payoutRepository, payoutRefresh, viewingPayout, payoutNetworkUnavailable) {
+        payoutSummary = null
+        payoutHistory = emptyList()
+        payoutLoading = false
+        payoutOffline = false
+        payoutAccessDenied = false
+        if (!viewingPayout || (!useLocalDemo && signedInUser == null)) return@LaunchedEffect
+        if (payoutNetworkUnavailable && !useLocalDemo) {
+            payoutOffline = true
+            return@LaunchedEffect
+        }
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            payoutLoading = true
+            payoutOffline = false
+            payoutAccessDenied = false
+            try {
+                val summary = payoutRepository.summary()
+                val history = payoutRepository.history()
+                payoutSummary = summary
+                payoutHistory = history
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                payoutOffline = true
+                payoutAccessDenied = riderAccessDenied(error)
+            } finally {
+                payoutLoading = false
+            }
+        }
+    }
+
+    val viewingOffer = currentSection == RiderSection.Missions && selectedOffer != null
+    val confirmedDecline = declinedOffer?.takeIf { viewingOffer && it.selection == selectedOffer }
+    val missionFilter = chosenMissionFilter ?: if (!missionsAccessDenied && missions.any { it.isInProgress() }) {
+        MissionFilter.InProgress
+    } else {
+        MissionFilter.Offers
+    }
+    val detailSummary = when {
+        missionsAccessDenied -> null
+        viewingOffer && !missionsOffline && confirmedDecline == null -> missions.firstOrNull { it.matchesOffer(selectedOffer) }
+        currentSection == RiderSection.ActiveRoute -> missions.routeSummaryFor(selectedMissionId)
+        else -> null
+    }
+    LaunchedEffect(currentSection, detailSummary?.id, detailSummary?.status) {
+        if (currentSection == RiderSection.ActiveRoute && detailSummary != null &&
+            (detailSummary.status == MissionStatus.PROBLEM_REPORTED || detailSummary.incident?.awaitingOperations == true) &&
+            trackedProblem?.missionId != detailSummary.id
+        ) {
+            selectActiveRoute(detailSummary)
+            trackedProblem = TrackedProblem(detailSummary.id, detailSummary.courierId, detailSummary.displayReference)
+        }
+        if (currentSection == RiderSection.ActiveRoute && selectedMissionId == null &&
+            detailSummary?.destinationType == MissionDestinationType.SEQUO_CONSOLIDATION &&
+            detailSummary.status == MissionStatus.PICKED_UP_FROM_SELLER
+        ) {
+            // Keep the receipt on screen when the mission leaves the active queue.
+            selectActiveRoute(detailSummary)
+        }
+    }
+    val routeReadPaused = missionsLoading || missionsOffline || !missionListConfirmed
+    var detailResult by remember(missionRepository, viewingOffer, detailSummary, detailRetry, routeReadPaused) {
+        mutableStateOf<Result<RiderMission?>?>(null)
+    }
+    LaunchedEffect(missionRepository, viewingOffer, detailSummary, detailRetry, routeReadPaused) {
+        if (detailSummary != null && !routeReadPaused) {
+            detailResult = riderRequest {
+                missionRepository.getMission(detailSummary.id)?.takeIf {
+                    if (viewingOffer) it.matchesOffer(selectedOffer) else it.matchesRouteScope(detailSummary)
+                }
+            }
+            detailReadNeedsRetry = detailResult?.exceptionOrNull()?.let {
+                !riderAccessDenied(it) && (it as? RiderMissionApiException)?.statusCode != 404
+            } == true
+        } else {
+            detailReadNeedsRetry = false
+        }
+    }
+    val detailMission = detailResult?.getOrNull()
+    val detailReadFailure = detailResult?.exceptionOrNull()
+    val detailMissing = (detailReadFailure as? RiderMissionApiException)?.statusCode == 404
+    val detailDenied = detailReadFailure?.let(::riderAccessDenied) == true
+    val detailLoading = !missionsOffline && (missionsLoading || !missionListConfirmed || (detailSummary != null && detailResult == null))
+    val cachedRoute = detailSummary?.takeIf {
+        currentSection == RiderSection.ActiveRoute && !detailMissing && !detailDenied &&
+            (missionsOffline || detailReadFailure != null)
+    }
+    val waitingForProblemReadback = detailSummary == null && selectedMissionId != null &&
+        trackedProblem?.missionId == selectedMissionId && releasedAssignment == null
+    val routeReadMessage = when {
+        detailDenied -> RiderText.MissionReadDenied
+        detailMissing -> RiderText.RouteNoLongerAvailable
+        detailReadFailure != null -> RiderText.RouteLoadUnavailable
+        detailResult != null && detailMission == null -> RiderText.RouteNoLongerAvailable
+        waitingForProblemReadback -> RiderText.FieldUpdateUnconfirmed
+        detailSummary == null && selectedMissionId != null -> RiderText.RouteNoLongerAvailable
+        detailSummary == null -> RiderText.RouteSelectionRequired
+        else -> null
+    }
+    LaunchedEffect(missionRepository, currentSection, selectedMissionId, detailSummary, detailResult, routeReadPaused) {
+        if (currentSection != RiderSection.ActiveRoute || routeReadPaused) return@LaunchedEffect
+        val mission = detailMission
+        if (mission != null && mission.isInProgress()) {
+            selectActiveRoute(mission)
+        } else if (detailSummary == null || detailResult?.isSuccess == true || detailDenied || detailMissing) {
+            selectedMissionId?.let(::forgetActiveRoute)
+        }
+    }
+    val currentOffer = detailMission?.takeIf { it.matchesOffer(selectedOffer) }
+    val offerReadMessage = when {
+        confirmedDecline != null -> RiderText.OfferDeclined
+        missionsAccessDenied -> RiderText.MissionReadDenied
+        missionsOffline -> RiderText.OfflineMissions
+        (detailReadFailure as? RiderMissionApiException)?.statusCode in setOf(403, 404) -> RiderText.OfferUnavailable
+        detailReadFailure != null -> RiderText.OfferLoadUnavailable
+        detailSummary == null || (detailResult != null && currentOffer == null) -> RiderText.OfferUnavailable
+        else -> null
+    }
+
+    fun refreshDetail() {
+        refreshMissions()
+    }
+
+    fun canMutateRoute(mission: RiderMission): Boolean = missionActionInProgressId == null && !missionsLoading &&
+        !missionsOffline && missionListConfirmed && detailMission == mission
+
+    fun cancelMission(mission: RiderMission, reason: String) {
+        val assignmentAttempt = mission.assignmentAttempt ?: return
+        if (!canMutateRoute(mission) || reason.isBlank() ||
+            mission.status != MissionStatus.ACCEPTED_BY_COURIER || mission.pickupAt != null
+        ) return
+
+        val attempt = MissionCancellationAttempt(mission.id, assignmentAttempt)
+        missionActionInProgressId = mission.id
+        pendingCancellation = null
+        missionRefreshJob?.cancel()
+        workspaceScope.launch {
+            try {
+                missionActionError = null
+                missionActionStatus = null
+                val response = riderRequest { missionRepository.cancelAssignment(mission.id, assignmentAttempt, reason) }
+                val rejection = response.exceptionOrNull()
+                launch { reloadWorkAvailability() }
+                if (rejection == null) {
+                    confirmCancellation(attempt)
+                    reloadMissionList()
+                } else {
+                    val statusCode = (rejection as? RiderMissionApiException)?.statusCode
+                    val uncertain = rejection !is RiderActionNeedsRetryException && (statusCode == null || statusCode == 408 || statusCode >= 500)
+                    missionActionError = when {
+                        uncertain -> RiderText.MissionCancellationUnconfirmed
+                        statusCode == 409 -> RiderText.MissionCancellationUnavailable
+                        else -> missionActionText(rejection)
+                    }
+                    if (uncertain) pendingCancellation = attempt
+                    reloadMissionList()
+                    reconcileCancellation()
+                    detailRetry++
+                }
             } finally {
                 missionActionInProgressId = null
             }
@@ -302,23 +851,29 @@ fun SequoRiderShell(
     }
 
     fun updateMissionAction(mission: RiderMission, action: suspend () -> RiderMission) {
-        if (missionActionInProgressId != null || missionsOffline || missionsLoading) return
+        if (!canMutateRoute(mission)) return
         missionActionInProgressId = mission.id
+        missionRefreshJob?.cancel()
         workspaceScope.launch {
             try {
-                missionActionFailed = false
+                missionActionError = null
+                missionActionStatus = null
                 riderRequest { action() }
                     .onSuccess { updated ->
                         missions = missions.replaceMission(updated)
-                        selectedMissionId = updated.id
-                        missionsOffline = false
-                        riderRequest { missionRepository.listMissions(profile.riderId) }
-                            .onSuccess { latest -> missions = latest; missionsAccessDenied = false }
-                            .onFailure(::missionReadFailed)
+                        selectActiveRoute(updated)
+                        launch { reloadWorkAvailability() }
+                        reloadMissionList()
+                        detailRetry++
                     }
                     .onFailure {
-                        missionActionFailed = true
-                        if (riderAccessDenied(it)) missionReadFailed(it)
+                        missionActionError = missionActionText(it)
+                        if (riderAccessDenied(it)) {
+                            missionReadFailed(it)
+                        } else {
+                            reloadMissionList()
+                            detailRetry++
+                        }
                     }
             } finally {
                 missionActionInProgressId = null
@@ -326,97 +881,127 @@ fun SequoRiderShell(
         }
     }
 
-
-    LaunchedEffect(missionRepository, profile.riderId) {
-        if (!useLocalDemo && signedInUser == null) return@LaunchedEffect
-        missionsLoading = true
-        riderRequest { missionRepository.listMissions(profile.riderId) }
-            .onSuccess { latest ->
-                missions = latest
-                missionsOffline = false
-                missionsAccessDenied = false
+    fun reportFieldProblem(mission: RiderMission, draft: RiderProblemDraft) {
+        if (!canMutateRoute(mission)) return
+        val report = mission.fieldProblemReport(draft)
+        val tracked = TrackedProblem(mission.id, mission.courierId, mission.displayReference, report.idempotencyKey, report.draft)
+        selectActiveRoute(mission)
+        trackedProblem = tracked
+        releasedAssignment = null
+        missionActionInProgressId = mission.id
+        missionRefreshJob?.cancel()
+        workspaceScope.launch {
+            try {
+                missionActionError = null
+                missionActionStatus = null
+                riderRequest { missionRepository.reportProblemWithReadback(mission, report) }
+                    .onSuccess { result ->
+                        when (result) {
+                            is RiderProblemReportResult.Active -> {
+                                missions = missions.replaceMission(result.mission)
+                                if (trackedProblem == tracked) trackedProblem = tracked.copy(unconfirmedDraft = null)
+                            }
+                            is RiderProblemReportResult.Receipt -> applyProblemReceipt(tracked, result.receipt)
+                        }
+                        reloadMissionList()
+                        detailRetry++
+                    }
+                    .onFailure { error ->
+                        missionActionError = when (error) {
+                            is RiderProblemUnconfirmedException -> RiderText.FieldReportUnconfirmed
+                            else -> if (error is RiderMissionApiException && error.statusCode == 409) {
+                                RiderText.FieldReportRouteChanged
+                            } else missionActionText(error)
+                        }
+                        if (riderAccessDenied(error)) {
+                            missionReadFailed(error)
+                        } else {
+                            reloadMissionList()
+                            detailRetry++
+                        }
+                    }
+            } finally {
+                missionActionInProgressId = null
             }
-            .onFailure(::missionReadFailed)
-        missionsLoading = false
+        }
     }
 
-    LaunchedEffect(payoutRepository, payoutRefresh) {
-        payoutSummary = null
-        payoutHistory = emptyList()
-        payoutOffline = false
-        payoutAccessDenied = false
-        if (!useLocalDemo && signedInUser == null) return@LaunchedEffect
-        payoutLoading = true
-        try {
-            val summary = payoutRepository.summary()
-            val history = payoutRepository.history()
-            payoutSummary = summary
-            payoutHistory = history
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            payoutOffline = true
-            payoutAccessDenied = (error as? SequoApiException)?.statusCode in setOf(401, 403)
-        } finally { payoutLoading = false }
-    }
-
-    LaunchedEffect(notificationsRepository, includeArchivedNotifications) {
-        refreshNotifications(showLoading = false)
+    fun changeLanguage(selected: AppLanguage) {
+        languagePreferences.save(selected)
+        language = selected
     }
 
     CompositionLocalProvider(LocalAppLanguage provides language) {
         if (signedInUser == null && !useLocalDemo) {
-            Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(SequoDesign.ScreenGutter)) {
+            Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 RiderAuthScreen(
                     isLoading = authLoading,
-                    errorMessage = authError,
+                    errorMessage = authError?.let { appText(it, language) },
+                    onLanguageChange = ::changeLanguage,
+                    onRetrySavedSession = if (canRetrySavedSession) {
+                        {
+                            if (!authLoading) {
+                                authLoading = true
+                                scope.launch { restoreRiderWorkspace() }
+                            }
+                        }
+                    } else null,
                     onGoogleLogin = {
                         if (authLoading) return@RiderAuthScreen
+                        authLoading = true
+                        authError = null
                         scope.launch {
-                            authLoading = true
-                            authError = null
-                            when (val result = riderRequest { onGoogleSignIn() }.getOrElse { GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed) }) {
-                                is GoogleSignInResult.Success -> {
-                                    riderRequest { authRepository.loginWithGoogle(result.idToken) }
-                                        .onSuccess { user ->
-                                            signedInUser = user
-                                            accessToken = sessionStore.get()?.accessToken
-                                        }
-                                        .onFailure { error -> authError = userFacingAuthError(error, language) }
+                            try {
+                                val result = riderRequest { onGoogleSignIn() }
+                                    .getOrElse { GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed) }
+                                when (result) {
+                                    is GoogleSignInResult.Success -> {
+                                        riderRequest { openRiderWorkspace(authRepository.loginWithGoogle(result.idToken)) }
+                                            .onFailure { error ->
+                                                authError = userFacingAuthError(error)
+                                                val reason = (error as? AuthApiException)?.userMessage
+                                                if (reason == AuthUserMessage.RiderRoleRequired || reason == AuthUserMessage.RiderAccountUnavailable) {
+                                                    riderRequest { onGoogleSignOut() }
+                                                }
+                                            }
+                                    }
+                                    GoogleSignInResult.Cancelled -> Unit
+                                    is GoogleSignInResult.Failure -> authError = userFacingGoogleError(result.reason)
                                 }
-                                GoogleSignInResult.Cancelled -> Unit
-                                is GoogleSignInResult.Failure -> {
-                                    authError = userFacingGoogleError(result.reason, language)
-                                }
+                            } finally {
+                                authLoading = false
                             }
+                        }
+                    },
+                    onLocalDemo = if (NetworkConfig.Environment == "LOCAL_FIXTURE") {
+                        {
+                            if (!authLoading) {
+                                currentSection = RiderSection.Missions
+                                useLocalDemo = true
+                                authError = null
+                            }
+                        }
+                    } else null,
+                    testAccountsAvailable = authRepository::testAccountsAvailable,
+                    onTestAccountLogin = { username, password ->
+                        check(!authLoading)
+                        authLoading = true
+                        authError = null
+                        try {
+                            openRiderWorkspace(authRepository.loginWithTestAccount(username, password))
+                        } finally {
                             authLoading = false
                         }
                     },
-                    onLocalDemo = {
-                        currentSection = RiderSection.Missions
-                        useLocalDemo = true
-                        authError = null
-                    },
-                    testAccountsAvailable = authRepository::testAccountsAvailable,
-                    onTestAccountLogin = { username, password ->
-                        val user = authRepository.loginWithTestAccount(username,password)
-                        currentSection = RiderSection.Missions
-                        signedInUser = user
-                        accessToken = sessionStore.get()?.accessToken
-                    },
                     fixtureAccounts = fixtureAccess.accounts,
                     onFixtureLogin = { accountKey ->
-                        if (!authLoading) scope.launch {
-                            authLoading = true
-                            authError = null
+                        if (authLoading) return@RiderAuthScreen
+                        authLoading = true
+                        authError = null
+                        scope.launch {
                             try {
-                                riderRequest { authRepository.loginWithFixture(accountKey) }
-                                    .onSuccess { user ->
-                                        currentSection = RiderSection.Missions
-                                        signedInUser = user
-                                        accessToken = sessionStore.get()?.accessToken
-                                    }
-                                    .onFailure { authError = userFacingAuthError(it, language) }
+                                riderRequest { openRiderWorkspace(authRepository.loginWithFixture(accountKey)) }
+                                    .onFailure { authError = userFacingAuthError(it) }
                             } finally { authLoading = false }
                         }
                     },
@@ -427,116 +1012,190 @@ fun SequoRiderShell(
         }
 
         val backDestination = riderBackDestination(currentSection)
-        RiderBackHandler(enabled = backDestination != null) {
-            backDestination?.let { currentSection = it }
+        val canGoBack = viewingOffer || backDestination != null
+        val goBack: () -> Unit = {
+            if (viewingOffer) selectedOffer = null
+            else backDestination?.let {
+                openInboxRequest = 0
+                currentSection = it
+            }
         }
+        RiderBackHandler(enabled = canGoBack, onBack = goBack)
 
+        val colors = MaterialTheme.colorScheme
+        val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
         Scaffold(
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize().background(colors.background)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            containerColor = colors.background,
+            // The header and navigation own their vertical insets, as in Sequo.
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                // Native hosts own safe-area insets; the shared header adds none.
-                SequoPageHeader(
-                    title = currentSection.label(),
-                    subtitle = appText(RiderText.AppName),
-                    actions = {
-                        if (useLocalDemo) {
-                            Button(onClick = {
-                                useLocalDemo = false
-                                currentSection = RiderSection.Missions
-                            }) { Text(appText(RiderText.ExitDemo)) }
-                        } else if (signedInUser != null) {
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        try {
-                                            authRepository.logout()
-                                            if (signedInUser?.provider.equals("GOOGLE", ignoreCase = true)) {
-                                                riderRequest { onGoogleSignOut() }
-                                            }
-                                        } finally {
-                                            signedInUser = null
-                                            accessToken = null
-                                            currentSection = RiderSection.Missions
-                                        }
-                                    }
-                                },
-                            ) {
-                                Text(appText(RiderText.SignOut))
+                Box(Modifier.statusBarsPadding()) {
+                    RiderTopBar(
+                        sectionTitle = if (viewingOffer) appText(RiderText.StatusOffered) else currentSection.label(),
+                        onBack = goBack.takeIf { canGoBack },
+                        missionOffer = viewingOffer,
+                        activeRoute = currentSection == RiderSection.ActiveRoute,
+                        history = currentSection == RiderSection.History,
+                        notificationUnreadCount = notifications.count { it.showsUnreadBadge },
+                        onHideKeyboard = if (keyboardVisible) {
+                            {
+                                focusManager.clearFocus()
+                                keyboard?.hide()
                             }
+                        } else null,
+                        onNotifications = {
+                            selectedOffer = null
+                            openInboxRequest++
+                            currentSection = RiderSection.Account
+                            refreshNotifications(refreshPreference = !notificationPreferenceLoaded)
+                        },
+                    ) {
+                        if (!keyboardVisible && useLocalDemo && currentSection != RiderSection.Account) {
+                            TextButton(onClick = ::exitAccount) { Text(appText(RiderText.ExitDemo)) }
                         }
-                    },
-                )
+                    }
+                }
             },
             bottomBar = {
-                RiderBottomBar(currentSection = currentSection, onSectionSelected = { currentSection = it })
+                if (!keyboardVisible) {
+                    val appearance = when {
+                        confirmedDecline != null -> RiderBottomBarAppearance.Offers
+                        viewingOffer -> RiderBottomBarAppearance.OfferDetail
+                        currentSection == RiderSection.ActiveRoute -> {
+                            val relayDeposit = detailMission?.let {
+                                it.status == MissionStatus.PICKED_UP_FROM_SELLER &&
+                                    it.destinationType == MissionDestinationType.RELAY_POINT &&
+                                    it.incident?.awaitingOperations != true
+                            } == true
+                            if (relayDeposit) RiderBottomBarAppearance.RelayDeposit else RiderBottomBarAppearance.SectionPill
+                        }
+                        currentSection == RiderSection.History -> RiderBottomBarAppearance.SectionPill
+                        currentSection != RiderSection.Missions -> RiderBottomBarAppearance.Standard
+                        missionFilter == MissionFilter.InProgress -> RiderBottomBarAppearance.ActiveMissions
+                        else -> RiderBottomBarAppearance.Offers
+                    }
+                    RiderBottomBar(
+                        currentSection = currentSection,
+                        appearance = appearance,
+                        onSectionSelected = {
+                            selectedOffer = null
+                            openInboxRequest = 0
+                            currentSection = it
+                        },
+                        modifier = Modifier.navigationBarsPadding(),
+                    )
+                }
             },
         ) { paddingValues ->
-            Box(Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().padding(paddingValues)) {
+            Box(Modifier.fillMaxSize().padding(paddingValues).consumeWindowInsets(paddingValues)) {
+                Column(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(colors.background, colors.background, colors.surfaceContainerLow)),
+                    ),
+                ) {
                     when (currentSection) {
-                        RiderSection.Missions -> MissionsScreen(
+                        RiderSection.Missions -> if (viewingOffer) MissionOfferScreen(
+                            mission = currentOffer,
+                            isLoading = detailLoading || (confirmedDecline != null && missionsLoading),
+                            actionInProgress = missionActionInProgressId != null,
+                            statusMessage = offerReadMessage,
+                            actionErrorText = missionActionError,
+                            onAccept = ::acceptMission,
+                            onDecline = ::declineOffer,
+                            onRefresh = ::refreshDetail,
+                            modifier = Modifier.fillMaxSize(),
+                            declinedOfferType = confirmedDecline?.let {
+                                missionModeText(it.deliveryOptionId, it.serviceType.name)
+                                    .takeUnless { type -> type == appText(RiderText.NotAvailableYet) }
+                            },
+                            onBackToMissions = goBack,
+                        ) else MissionsScreen(
                             missions = missions,
+                            workAvailability = workAvailability,
+                            isListConfirmed = missionListConfirmed,
                             localMode = useLocalDemo,
                             isLoading = missionsLoading,
                             isOffline = missionsOffline,
                             accessDenied = missionsAccessDenied,
                             actionInProgressMissionId = missionActionInProgressId,
-                            actionFailed = missionActionFailed,
+                            actionErrorText = missionActionError,
+                            actionStatusText = missionActionStatus,
+                            selectedFilter = missionFilter,
+                            onFilterSelected = { chosenMissionFilter = it },
                             onRefresh = { refreshMissions() },
                             onRetry = { refreshMissions() },
                             onAcceptMission = ::acceptMission,
+                            onOfferClick = { mission ->
+                                missionActionError = null
+                                selectedOffer = OfferSelection(mission.id, mission.offerAttempt)
+                            },
                             onRouteClick = { mission ->
-                                selectedMissionId = mission.id
+                                missionActionError = null
+                                if (trackedProblem?.missionId != mission.id || releasedAssignment != null) trackedProblem = null
+                                releasedAssignment = null
+                                selectActiveRoute(mission)
                                 currentSection = RiderSection.ActiveRoute
                             },
                             modifier = Modifier.fillMaxSize(),
                         )
                         RiderSection.ActiveRoute -> ActiveRouteScreen(
-                            mission = missions.firstOrNull { it.id == selectedMissionId },
+                            mission = detailMission,
+                            cachedRoute = cachedRoute,
                             actionInProgress = missionActionInProgressId != null,
                             isOffline = missionsOffline,
-                            isLoading = missionsLoading,
-                            accessDenied = missionsAccessDenied,
-                            actionFailed = missionActionFailed,
-                            onMarkPickupDone = { mission, custodyNote ->
-                                updateMissionAction(mission) {
-                                    missionRepository.markPickedUp(
-                                        mission.id,
-                                        proofMetadata = custodyNote.takeIf { it.isNotBlank() },
-                                        idempotencyKey = mission.idempotencyKey("pickup"),
-                                    )
+                            isLoading = detailLoading,
+                            accessDenied = missionsAccessDenied || detailDenied,
+                            actionFailed = missionActionError != null,
+                            actionErrorText = missionActionError,
+                            actionStatusText = missionActionStatus,
+                            retryProblemDraft = trackedProblem?.takeIf { it.missionId == detailMission?.id }?.unconfirmedDraft,
+                            releasedAssignment = releasedAssignment,
+                            readMessage = routeReadMessage,
+                            onRetryRead = if (missionsOffline || detailReadFailure != null || waitingForProblemReadback) ::refreshDetail else null,
+                            onRefresh = ::refreshDetail,
+                            onMarkPickupDone = { mission, custodyNote, receivedPackageCount ->
+                                if (custodyNote.isNotBlank() && mission.status == MissionStatus.ACCEPTED_BY_COURIER &&
+                                    receivedPackageCount == mission.expectedMerchantPickupCount()
+                                ) {
+                                    updateMissionAction(mission) {
+                                        missionRepository.completePickupWithReadback(mission, custodyNote, receivedPackageCount)
+                                    }
                                 }
                             },
                             onConfirmDelivery = { mission, deliveryPin, deliveryNote ->
                                 updateMissionAction(mission) {
-                                    missionRepository.markDelivered(
-                                        mission.id,
-                                        proofMetadata = deliveryNote.takeIf { it.isNotBlank() },
+                                    missionRepository.completeCustomerDeliveryWithReadback(
+                                        mission,
                                         deliveryPin = deliveryPin.ifBlank { null },
-                                        idempotencyKey = mission.idempotencyKey("deliver"),
+                                        note = deliveryNote.trim().ifBlank { null },
                                     )
                                 }
                             },
-                            onConfirmRelayDeposit = { mission, packageCode, lockerSlot ->
+                            onConfirmRelayDeposit = { mission, slotCode, proof ->
                                 updateMissionAction(mission) {
-                                    val metadata = listOfNotNull(
-                                        packageCode.takeIf { it.isNotBlank() }?.let { "package=$it" },
-                                        lockerSlot.takeIf { it.isNotBlank() }?.let { "slot=$it" },
-                                    ).joinToString("; ").ifBlank { "relay-deposit-confirmed" }
-                                    missionRepository.depositAtRelay(mission.id, proofMetadata = metadata, idempotencyKey = mission.idempotencyKey("relay-deposit"), relayPointId = mission.relayPointId, lockerCode = lockerSlot.trim())
+                                    missionRepository.completeRelayDepositWithReadback(mission, slotCode, proof)
                                 }
                             },
-                            onReportProblem = { mission, reason ->
-                                updateMissionAction(mission) {
-                                    missionRepository.reportProblem(mission.id, reason = reason, idempotencyKey = mission.idempotencyKey("problem"))
-                                }
+                            onReportProblem = ::reportFieldProblem,
+                            onBackToMissions = {
+                                selectedMissionId?.let(::forgetActiveRoute)
+                                selectedMissionId = null
+                                trackedProblem = null
+                                releasedAssignment = null
+                                missionActionStatus = null
+                                currentSection = RiderSection.Missions
                             },
+                            onCancelMission = ::cancelMission,
                             modifier = Modifier.fillMaxSize(),
                         )
                         RiderSection.History -> HistoryScreen(
                             missions = missions,
                             localMode = useLocalDemo,
-                            isLoading = missionsLoading,
+                            isLoading = missionsLoading || (!missionListConfirmed && !missionsOffline),
                             isOffline = missionsOffline,
                             accessDenied = missionsAccessDenied,
                             onRefresh = { refreshMissions() },
@@ -556,8 +1215,9 @@ fun SequoRiderShell(
                         )
                         RiderSection.Account -> AccountSettingsScreen(
                             profile = profile,
+                            workAvailability = workAvailability,
                             language = language,
-                            onLanguageChange = { languagePreferences.save(it); language = it },
+                            onLanguageChange = ::changeLanguage,
                             notifications = notifications,
                             notificationPreference = notificationPreference,
                             notificationsLoading = notificationsLoading,
@@ -565,8 +1225,13 @@ fun SequoRiderShell(
                             notificationsAccessDenied = notificationsAccessDenied,
                             notificationActionFailed = notificationActionFailed,
                             notificationPreferenceSaved = notificationPreferenceSaved,
+                            notificationPreferenceLoaded = notificationPreferenceLoaded,
+                            notificationWriteInProgress = notificationWriteInProgress,
                             includeArchivedNotifications = includeArchivedNotifications,
-                            onIncludeArchivedNotificationsChange = { includeArchivedNotifications = it },
+                            onIncludeArchivedNotificationsChange = {
+                                includeArchivedNotifications = it
+                                refreshNotifications(refreshPreference = false)
+                            },
                             onNotificationsRefresh = { refreshNotifications() },
                             onNotificationRead = { notification ->
                                 handleNotificationAction(notification, notificationsRepository::markRead)
@@ -577,7 +1242,12 @@ fun SequoRiderShell(
                             onNotificationUnarchive = { notification ->
                                 handleNotificationAction(notification, notificationsRepository::unarchive)
                             },
+                            onNotificationMission = ::openNotificationMission,
                             onNotificationPreferenceChange = ::saveNotificationPreference,
+                            openInboxRequest = openInboxRequest,
+                            exitLabel = if (useLocalDemo) RiderText.ExitDemo else RiderText.SignOut,
+                            onExitAccount = ::exitAccount,
+                            exitEnabled = useLocalDemo || !authLoading,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -587,35 +1257,107 @@ fun SequoRiderShell(
     }
 }
 
+private const val MissionRefreshIntervalMillis = 20_000L
+
+private data class OfferSelection(val missionId: String, val attempt: Long?)
+
+private data class DeclinedOffer(
+    val selection: OfferSelection,
+    val deliveryOptionId: String?,
+    val serviceType: MissionServiceType,
+)
+
+private data class OfferAcceptanceAttempt(val missionId: String, val offerSelection: OfferSelection?)
+
+private data class MissionCancellationAttempt(val missionId: String, val assignmentAttempt: Long)
+
+private fun RiderMission.matchesCancellation(attempt: MissionCancellationAttempt): Boolean =
+    id == attempt.missionId && status == MissionStatus.ACCEPTED_BY_COURIER && assignmentAttempt == attempt.assignmentAttempt
+
+private fun RiderMission.matchesOffer(selection: OfferSelection?): Boolean =
+    selection != null && id == selection.missionId && status == MissionStatus.OFFERED_TO_COURIER && offerAttempt == selection.attempt
+
 private fun List<RiderMission>.replaceMission(updated: RiderMission): List<RiderMission> =
     map { mission -> if (mission.id == updated.id) updated else mission }
 
-private fun RiderMission.idempotencyKey(action: String): String =
-    "$id-$action-${updatedAt ?: status.name}"
+private data class TrackedProblem(
+    val missionId: String,
+    val courierId: String?,
+    val reference: String,
+    val idempotencyKey: String? = null,
+    val unconfirmedDraft: RiderProblemDraft? = null,
+)
 
-private fun userFacingAuthError(error: Throwable, language: AppLanguage): String =
-    when ((error as? AuthApiException)?.userMessage) {
-        AuthUserMessage.AccountUsesAnotherMethod -> appText(RiderText.AuthGoogleFailed, language)
-        AuthUserMessage.TooManyAttempts -> appText(RiderText.AuthGoogleUnavailable, language)
-        AuthUserMessage.SocialSignInUnavailable -> appText(RiderText.AuthGoogleUnavailable, language)
-        AuthUserMessage.GoogleSignInUnavailable -> appText(RiderText.AuthGoogleUnavailable, language)
-        AuthUserMessage.GoogleSignInTemporarilyUnavailable -> appText(RiderText.AuthGoogleNotConfigured, language)
-        AuthUserMessage.GoogleSignInExpired -> appText(RiderText.AuthGoogleFailed, language)
-        AuthUserMessage.GoogleMissingEmail -> appText(RiderText.AuthGoogleFailed, language)
-        AuthUserMessage.GoogleEmailUnverified -> appText(RiderText.AuthGoogleFailed, language)
-        AuthUserMessage.GoogleSignInCouldNotVerify -> appText(RiderText.AuthGoogleFailed, language)
-        AuthUserMessage.ProfileLoadFailed -> appText(RiderText.AuthProfileFailed, language)
-        AuthUserMessage.SessionRestoreFailed -> appText(RiderText.AuthRestoreFailed, language)
-        AuthUserMessage.RiderRoleRequired -> appText(RiderText.AuthRiderRequired, language)
-        null -> appText(RiderText.AuthGoogleFailed, language)
+private fun missionActionText(error: Throwable): RiderText {
+    if (error is RiderActionNeedsRetryException) return RiderText.MissionActionRetryAfterRenewal
+    if (error is RiderPickupUnconfirmedException) return RiderText.PickupUnconfirmed
+    if (error is RiderDeliveryUnconfirmedException) return RiderText.DeliveryUnconfirmed
+    if (error is RiderRelayDepositUnconfirmedException) return RiderText.RelayDepositUnconfirmed
+    val apiError = error as? RiderMissionApiException
+    val code = apiError?.takeIf { it.statusCode in setOf(400, 409) }?.responseBody?.let { body ->
+        runCatching {
+            val payload = defaultNetworkJson.parseToJsonElement(body) as? JsonObject
+            (payload?.get("code") as? JsonPrimitive)?.contentOrNull
+        }.getOrNull()
+    }
+    return when (code) {
+        "courier_paused" -> RiderText.CourierPausedForOffers
+        "courier_unavailable", "courier_not_found" -> RiderText.WorkAccountUnavailable
+        "courier_workforce_unknown" -> RiderText.WorkforceConfirmationRequired
+        "courier_vehicle_unknown" -> RiderText.WorkVehicleUnsupported
+        "courier_fleet_mismatch" -> RiderText.OfferFleetMismatch
+        "courier_capacity_exhausted" -> RiderText.WorkAtCapacity
+        "merchant_pickup_not_ready" -> RiderText.MerchantPickupNotReady
+        "pickup_assignment_changed" -> RiderText.DeliveryStepChanged
+        "pickup_package_count_mismatch" -> RiderText.PickupCountMismatch
+        "courier_scope_mismatch" -> RiderText.MissionReadDenied
+        "invalid_delivery_pin" -> RiderText.DeliveryPinInvalid
+        "delivery_pin_attempts_exhausted" -> RiderText.DeliveryPinAttemptsExhausted
+        "delivery_pin_expired" -> RiderText.DeliveryPinExpired
+        "delivery_pin_not_found" -> RiderText.DeliveryPinUnavailable
+        "delivery_pin_required" -> RiderText.DeliveryPinRequired
+        "delivery_proof_contains_pin" -> RiderText.DeliveryProofContainsPin
+        "relay_destination_mismatch" -> RiderText.RelayDepositDestinationChanged
+        "relay_site_closed" -> RiderText.RelaySiteClosed
+        "relay_site_unavailable" -> RiderText.RelaySiteUnavailable
+        "relay_order_unavailable" -> RiderText.RelayOrderUnavailable
+        "relay_slot_required" -> RiderText.RelaySlotRequired
+        "relay_slot_occupied" -> RiderText.RelaySlotOccupied
+        "relay_slot_unavailable" -> RiderText.RelaySlotUnavailable
+        "relay_deposit_proof_required" -> RiderText.RelayDepositProofRequired
+        "relay_deposit_conflict" -> RiderText.RelayDepositConflict
+        "incident_route_changed", "incident_assignment_released" -> RiderText.FieldReportRouteChanged
+        "invalid_mission_transition", "unsupported_delivery_destination", "idempotency_key_conflict" -> RiderText.DeliveryStepChanged
+        else -> RiderText.MissionActionFailed
+    }
+}
+
+private fun userFacingAuthError(error: Throwable): RiderText = authMessageText((error as? AuthApiException)?.userMessage)
+
+private fun authMessageText(message: AuthUserMessage?): RiderText =
+    when (message) {
+        AuthUserMessage.TooManyAttempts,
+        AuthUserMessage.SocialSignInUnavailable -> RiderText.AuthGoogleUnavailable
+        AuthUserMessage.GoogleSignInTemporarilyUnavailable -> RiderText.AuthGoogleNotConfigured
+        AuthUserMessage.ProfileLoadFailed -> RiderText.AuthProfileFailed
+        AuthUserMessage.SessionRestoreFailed -> RiderText.AuthSessionEnded
+        AuthUserMessage.RiderRoleRequired -> RiderText.AuthRiderRequired
+        AuthUserMessage.RiderAccountUnavailable -> RiderText.AuthRiderAccountUnavailable
+        AuthUserMessage.AccountUsesAnotherMethod,
+        AuthUserMessage.GoogleSignInUnavailable,
+        AuthUserMessage.GoogleSignInExpired,
+        AuthUserMessage.GoogleMissingEmail,
+        AuthUserMessage.GoogleEmailUnverified,
+        AuthUserMessage.GoogleSignInCouldNotVerify,
+        null -> RiderText.AuthGoogleFailed
     }
 
-private fun userFacingGoogleError(reason: GoogleSignInFailureReason, language: AppLanguage): String =
+private fun userFacingGoogleError(reason: GoogleSignInFailureReason): RiderText =
     when (reason) {
-        GoogleSignInFailureReason.NotConfigured -> appText(RiderText.AuthGoogleNotConfigured, language)
-        GoogleSignInFailureReason.Unavailable -> appText(RiderText.AuthGoogleUnavailable, language)
+        GoogleSignInFailureReason.NotConfigured -> RiderText.AuthGoogleNotConfigured
+        GoogleSignInFailureReason.Unavailable -> RiderText.AuthGoogleUnavailable
         GoogleSignInFailureReason.Failed,
         GoogleSignInFailureReason.Interrupted,
         GoogleSignInFailureReason.InProgress,
-        -> appText(RiderText.AuthGoogleFailed, language)
+        -> RiderText.AuthGoogleFailed
     }

@@ -1,15 +1,26 @@
 package dev.orestegabo.sequorider.ui.history
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import dev.orestegabo.sequo.design.SequoOutlineButton as OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -17,22 +28,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequorider.feature.settings.missionStatusText
+import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
+import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
-import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.RiderMission
-import dev.orestegabo.sequorider.model.formatCfa
+import dev.orestegabo.sequorider.model.RiderSection
+import dev.orestegabo.sequorider.platform.formatRiderHistoryTime
+import dev.orestegabo.sequorider.ui.chrome.navigationIcon
 import dev.orestegabo.sequorider.ui.components.RiderCard
-import dev.orestegabo.sequorider.ui.components.RiderKeyValueRow
-import dev.orestegabo.sequorider.ui.components.RiderMetric
-import dev.orestegabo.sequorider.ui.components.RiderMissionHeader
-import dev.orestegabo.sequorider.feature.settings.missionRouteText
-import dev.orestegabo.sequorider.feature.settings.missionPlaceText
+import dev.orestegabo.sequorider.ui.components.RiderEmptyState
+import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
+import dev.orestegabo.sequorider.ui.missions.missionAccent
 
 @Composable
 fun HistoryScreen(
@@ -46,132 +69,204 @@ fun HistoryScreen(
     localMode: Boolean = false,
 ) {
     var selectedFilter by remember { mutableStateOf(HistoryFilter.All) }
-    val historyMissions = missions.filter { it.status in historyStatuses }
-    val filteredMissions = historyMissions.filter { it.status in selectedFilter.statuses }
+    val entries = remember(missions, accessDenied) { if (accessDenied) emptyList() else missions.historyEntries() }
+    val filteredEntries = entries.filter { selectedFilter.includes(it.outcome) }
 
     LazyColumn(
-        modifier = modifier.padding(horizontal = SequoDesign.ScreenGutter),
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
         verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(appText(RiderText.MissionHistory), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onRefresh, enabled = !isLoading) {
-                        Text(appText(RiderText.Refresh))
-                    }
-                }
-                Text(
-                    when {
-                        accessDenied -> appText(RiderText.PayoutAccessDenied)
-                        isLoading -> appText(RiderText.LoadingMissions)
-                        isOffline -> appText(RiderText.OfflineMissions)
-                        localMode -> appText(RiderText.HistoryLocalDemo)
-                        else -> appText(RiderText.HistoryDataLoaded)
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            val readStatus = when {
+                accessDenied -> RiderText.MissionReadDenied
+                isLoading -> RiderText.LoadingMissions
+                isOffline && entries.isNotEmpty() -> RiderText.LastConfirmedMissions
+                isOffline -> RiderText.OfflineMissions
+                localMode -> RiderText.HistoryLocalDemo
+                else -> null
             }
-        }
-        item {
-            RiderCard {
-                Column(Modifier.padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        RiderMetric(appText(RiderText.Completed), historyMissions.count { it.status.isCompletedHistory() }.toString(), Modifier.weight(1f))
-                        RiderMetric(appText(RiderText.Failed), historyMissions.count { it.status.isProblemHistory() }.toString(), Modifier.weight(1f))
-                    }
-                    RiderKeyValueRow(appText(RiderText.Returned), appText(RiderText.NotAvailableYet))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (readStatus != null) {
+                    Text(
+                        appText(readStatus),
+                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (accessDenied || isOffline) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-            }
-        }
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HistoryFilter.entries.forEach { filter ->
-                    item {
-                        FilterChip(
-                            selected = filter == selectedFilter,
-                            onClick = { selectedFilter = filter },
-                            label = { Text(filter.label()) },
+                val readFailed = isOffline || accessDenied
+                TextButton(
+                    onClick = if (readFailed) onRetry else onRefresh,
+                    enabled = !isLoading,
+                    colors = ButtonDefaults.textButtonColors(contentColor = missionAccent()),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(RiderSettingsIcons.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Text(
+                            appText(if (readFailed) RiderText.Retry else RiderText.Refresh),
+                            style = MaterialTheme.typography.titleMedium,
                         )
                     }
                 }
             }
         }
-        if (!isLoading && filteredMissions.isEmpty()) {
-            item {
-                RiderCard {
-                    Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(appText(RiderText.HistoryEmpty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (isOffline) {
-                            OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                                Text(appText(RiderText.Retry))
-                            }
-                        }
+        if (!accessDenied && entries.isNotEmpty()) item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HistoryFilter.entries.forEach { filter ->
+                    item {
+                        val colors = MaterialTheme.colorScheme
+                        val accent = missionAccent()
+                        val selected = filter == selectedFilter
+                        FilterChip(
+                            selected = selected,
+                            onClick = { selectedFilter = filter },
+                            label = {
+                                Text(
+                                    appText(filter.label),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (selected) accent else colors.outlineVariant),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent,
+                                selectedLabelColor = colors.onPrimary,
+                                labelColor = colors.onSurfaceVariant,
+                            ),
+                        )
                     }
                 }
             }
         }
-        items(filteredMissions.size) { index ->
-            HistoryMissionCard(filteredMissions[index])
+        if (!isLoading && !isOffline && !accessDenied && filteredEntries.isEmpty()) {
+            item {
+                RiderEmptyState(icon = RiderSection.History.navigationIcon(), title = appText(RiderText.HistoryEmpty))
+            }
         }
+        items(filteredEntries, key = { it.id }) { HistoryMissionCard(it) }
     }
 }
 
 @Composable
-private fun HistoryMissionCard(mission: RiderMission) {
+@OptIn(ExperimentalLayoutApi::class)
+private fun HistoryMissionCard(entry: RiderHistoryEntry) {
+    val language = LocalAppLanguage.current
+    val colors = MaterialTheme.colorScheme
     RiderCard {
-        Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            RiderMissionHeader(
-                reference = mission.displayReference,
-                route = missionRouteText(mission.pickupArea, mission.dropoffArea),
-                status = missionStatusText(mission.status),
+        Column(
+            Modifier.fillMaxWidth().padding(SequoDesign.CardPadding).semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                maxItemsInEachRow = 2,
+            ) {
+                Text(
+                    entry.reference ?: appText(RiderText.HistoryReferenceUnavailable),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                HistoryOutcomeBadge(entry.outcome)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                val routeIcon = when (entry.routeType) {
+                    RiderText.HomeDelivery -> homeHistoryIcon
+                    RiderText.HistoryRelayDelivery -> RiderMissionIcons.Store
+                    RiderText.HistorySequoConsolidation -> facilityHistoryIcon
+                    else -> RiderSection.History.navigationIcon()
+                }
+                Icon(routeIcon, contentDescription = null, modifier = Modifier.size(22.dp))
+                Text(appText(entry.routeType), style = MaterialTheme.typography.bodyLarge)
+            }
+            val date = entry.time?.let { formatRiderHistoryTime(it, language) }
+            Text(
+                if (date != null) "${appText(entry.timeLabel)}: $date" else appText(RiderText.HistoryTimeUnavailable),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
             )
-            RiderKeyValueRow(appText(RiderText.PickupStops), mission.pickupStops.joinToString { it.title })
-            RiderKeyValueRow(appText(RiderText.DropoffStop), missionPlaceText(mission.dropoffStop.title))
-            RiderKeyValueRow(appText(RiderText.CompletionTime), mission.completionTime())
-            RiderKeyValueRow(appText(RiderText.IssueStatus), mission.problemMetadata?.takeIf { it.isNotBlank() } ?: mission.status.issueLabel())
-            RiderKeyValueRow(appText(RiderText.PayoutPreview), mission.expectedPayoutCfa?.formatCfa() ?: appText(RiderText.NotAvailableYet))
         }
     }
 }
 
-private enum class HistoryFilter(val statuses: Set<MissionStatus>) {
-    All(historyStatuses),
-    Completed(setOf(MissionStatus.DELIVERED_TO_CUSTOMER, MissionStatus.RELEASED_BY_RELAY, MissionStatus.HANDED_TO_SEQUO)),
-    Problems(setOf(MissionStatus.PROBLEM_REPORTED)),
-    Cancelled(setOf(MissionStatus.CANCELLED)),
+@Composable
+private fun HistoryOutcomeBadge(outcome: RiderHistoryOutcome) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < 0.5f
+    val (container, content, icon) = when (outcome) {
+        RiderHistoryOutcome.HomeDelivery -> Triple(colors.primaryContainer, colors.onPrimaryContainer, RiderMissionIcons.Check)
+        RiderHistoryOutcome.RelayHandoff -> Triple(
+            if (dark) Color(0xFF153744) else Color(0xFFDCEFF9),
+            if (dark) Color(0xFFA9DDF7) else Color(0xFF075476),
+            RiderMissionIcons.Store,
+        )
+        RiderHistoryOutcome.SequoReceipt -> Triple(colors.primaryContainer.copy(alpha = 0.55f), missionAccent(), null)
+        RiderHistoryOutcome.Cancelled -> Triple(colors.surfaceContainerHigh, colors.onSurfaceVariant, RiderMissionIcons.CancelCircle)
+    }
+    Surface(shape = CircleShape, color = container, contentColor = content) {
+        Row(
+            modifier = Modifier.padding(start = 9.dp, end = 9.dp, top = 4.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(15.dp)) }
+            Text(
+                appText(outcome.label),
+                style = if (outcome == RiderHistoryOutcome.SequoReceipt) MaterialTheme.typography.labelSmall
+                    else MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
 }
 
-@Composable
-private fun HistoryFilter.label(): String =
-    when (this) {
-        HistoryFilter.All -> appText(RiderText.HistoryFilterAll)
-        HistoryFilter.Completed -> appText(RiderText.HistoryFilterCompleted)
-        HistoryFilter.Problems -> appText(RiderText.HistoryFilterProblems)
-        HistoryFilter.Cancelled -> appText(RiderText.HistoryFilterCancelled)
+private val homeHistoryIcon = historyIcon("Home") {
+    moveTo(2.5f, 11f); lineTo(12f, 3f); lineTo(21.5f, 11f)
+    moveTo(5f, 9.2f); verticalLineTo(20.5f); horizontalLineTo(19f); verticalLineTo(9.2f)
+    moveTo(9.5f, 20.5f); verticalLineTo(13.5f); horizontalLineTo(14.5f); verticalLineTo(20.5f)
+}
+
+private val facilityHistoryIcon = historyIcon("Consolidation facility") {
+    moveTo(3f, 20.5f); verticalLineTo(9f); lineTo(12f, 4f); lineTo(21f, 9f)
+    verticalLineTo(20.5f); close()
+    moveTo(7f, 20.5f); verticalLineTo(12f); horizontalLineTo(17f); verticalLineTo(20.5f)
+    moveTo(7f, 16.3f); horizontalLineTo(12f); verticalLineTo(20.5f)
+    moveTo(12f, 16.3f); verticalLineTo(12f)
+}
+
+private fun historyIcon(name: String, outline: PathBuilder.() -> Unit): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).path(
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.75f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+        pathBuilder = outline,
+    ).build()
+
+private enum class HistoryFilter(val label: RiderText) {
+    All(RiderText.HistoryFilterAll),
+    Completed(RiderText.HistoryFilterCompleted),
+    Cancelled(RiderText.HistoryFilterCancelled);
+
+    fun includes(outcome: RiderHistoryOutcome): Boolean = when (this) {
+        All -> true
+        Completed -> outcome != RiderHistoryOutcome.Cancelled
+        Cancelled -> outcome == RiderHistoryOutcome.Cancelled
     }
+}
 
-private fun MissionStatus.isCompletedHistory(): Boolean =
-    this == MissionStatus.DELIVERED_TO_CUSTOMER || this == MissionStatus.RELEASED_BY_RELAY || this == MissionStatus.HANDED_TO_SEQUO
+private val historyIsoTimestamp = Regex("""^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}):\d{2}(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$""")
 
-private fun MissionStatus.isProblemHistory(): Boolean =
-    this == MissionStatus.PROBLEM_REPORTED || this == MissionStatus.CANCELLED
-
-@Composable
-private fun MissionStatus.issueLabel(): String =
-    when {
-        isCompletedHistory() -> appText(RiderText.Completed)
-        isProblemHistory() -> appText(RiderText.Failed)
-        else -> appText(RiderText.Pending)
-    }
-
-private fun RiderMission.completionTime(): String =
-    deliveredAt ?: relayDepositedAt ?: updatedAt ?: createdAt ?: "-"
-
-private val historyStatuses = setOf(
-    MissionStatus.HANDED_TO_SEQUO,
-    MissionStatus.DELIVERED_TO_CUSTOMER,
-    MissionStatus.RELEASED_BY_RELAY,
-    MissionStatus.PROBLEM_REPORTED,
-    MissionStatus.CANCELLED,
-)
+internal fun compactHistoryTimestamp(value: String): String {
+    val match = historyIsoTimestamp.matchEntire(value) ?: return value
+    val (date, minute, offset) = match.destructured
+    val zone = if (offset == "Z") "UTC" else offset
+    return "$date $minute $zone"
+}

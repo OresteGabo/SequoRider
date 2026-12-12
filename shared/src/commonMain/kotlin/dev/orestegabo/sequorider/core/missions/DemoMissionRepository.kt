@@ -1,24 +1,38 @@
 package dev.orestegabo.sequorider.core.missions
 
 import dev.orestegabo.sequorider.model.DemoRiderData
-import dev.orestegabo.sequorider.model.CourierAvailabilityState
-import dev.orestegabo.sequorider.model.CourierAvailabilityStatus
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.model.RiderIncident
+import dev.orestegabo.sequorider.model.RiderIncidentAction
+import dev.orestegabo.sequorider.model.RiderParcelHolder
+import dev.orestegabo.sequorider.model.RiderProblemReceipt
+import dev.orestegabo.sequorider.model.RiderProblemReport
 import dev.orestegabo.sequorider.model.RiderRoutePlan
+import dev.orestegabo.sequorider.model.RiderWorkAvailability
 
 interface RiderMissionRepository {
     fun close() = Unit
     suspend fun listMissions(courierId: String? = null, status: MissionStatus? = null): List<RiderMission>
-    suspend fun getMission(missionId: String): RiderMission?
+    suspend fun getMission(missionId: String, includeRecipientDetails: Boolean = true): RiderMission?
     suspend fun acceptMission(missionId: String): RiderMission
+    suspend fun declineOffer(missionId: String, offerAttempt: Long)
+    suspend fun cancelAssignment(missionId: String, assignmentAttempt: Long, reason: String)
+    suspend fun hasCancellationReceipt(missionId: String, assignmentAttempt: Long): Boolean
     suspend fun startPickup(missionId: String): RiderMission
-    suspend fun markPickedUp(missionId: String, proofMetadata: String?, idempotencyKey: String?): RiderMission
+    suspend fun markPickedUp(
+        missionId: String,
+        proofMetadata: String?,
+        idempotencyKey: String?,
+        receivedPackageCount: Int? = null,
+        expectedAssignmentAt: String? = null,
+    ): RiderMission
     suspend fun startDelivery(missionId: String): RiderMission
     suspend fun markDelivered(missionId: String, proofMetadata: String?, deliveryPin: String?, idempotencyKey: String?): RiderMission
     suspend fun depositAtRelay(missionId: String, proofMetadata: String?, idempotencyKey: String?, relayPointId: String? = null, lockerCode: String? = null): RiderMission
-    suspend fun reportProblem(missionId: String, reason: String, idempotencyKey: String?): RiderMission
-    suspend fun courierAvailability(courierId: String): CourierAvailabilityState?
+    suspend fun reportProblem(missionId: String, report: RiderProblemReport): RiderMission
+    suspend fun getProblemReceipt(missionId: String, idempotencyKey: String? = null): RiderProblemReceipt? = null
+    suspend fun workAvailability(): RiderWorkAvailability
     fun activeRoute(): RiderRoutePlan
 }
 
@@ -26,23 +40,51 @@ open class FakeRiderMissionRepository(
     missions: List<RiderMission> = DemoRiderData.missions,
 ) : RiderMissionRepository {
     private val missionState = missions.toMutableList()
+    private val cancellationReceipts = mutableSetOf<Pair<String, Long>>()
 
     override suspend fun listMissions(courierId: String?, status: MissionStatus?): List<RiderMission> =
         missionState
             .filter { courierId == null || it.courierId == courierId }
             .filter { status == null || it.status == status }
 
-    override suspend fun getMission(missionId: String): RiderMission? =
+    override suspend fun getMission(missionId: String, includeRecipientDetails: Boolean): RiderMission? =
         missionState.firstOrNull { it.id == missionId }
 
     override suspend fun acceptMission(missionId: String): RiderMission =
         updateMission(missionId) { it.copy(status = MissionStatus.ACCEPTED_BY_COURIER, acceptedAt = "local-demo") }
 
+    override suspend fun declineOffer(missionId: String, offerAttempt: Long) {
+        val mission = requireMission(missionId)
+        check(mission.status == MissionStatus.OFFERED_TO_COURIER && mission.offerAttempt == offerAttempt)
+        missionState.remove(mission)
+    }
+
+    override suspend fun cancelAssignment(missionId: String, assignmentAttempt: Long, reason: String) {
+        require(reason.isNotBlank())
+        if (hasCancellationReceipt(missionId, assignmentAttempt)) return
+        val mission = requireMission(missionId)
+        check(mission.status == MissionStatus.ACCEPTED_BY_COURIER && mission.pickupAt == null &&
+            mission.assignmentAttempt == assignmentAttempt)
+        missionState.remove(mission)
+        cancellationReceipts.add(missionId to assignmentAttempt)
+    }
+
+    override suspend fun hasCancellationReceipt(missionId: String, assignmentAttempt: Long): Boolean =
+        missionId to assignmentAttempt in cancellationReceipts
+
     override suspend fun startPickup(missionId: String): RiderMission =
         requireMission(missionId)
 
-    override suspend fun markPickedUp(missionId: String, proofMetadata: String?, idempotencyKey: String?): RiderMission =
+    override suspend fun markPickedUp(
+        missionId: String,
+        proofMetadata: String?,
+        idempotencyKey: String?,
+        receivedPackageCount: Int?,
+        expectedAssignmentAt: String?,
+    ): RiderMission =
         updateMission(missionId) { mission ->
+            require(receivedPackageCount == null || receivedPackageCount == mission.packageCount)
+            require(expectedAssignmentAt == null || expectedAssignmentAt == (mission.acceptedAt ?: mission.assignedAt))
             mission.copy(
                 status = MissionStatus.PICKED_UP_FROM_SELLER,
                 pickupAt = "local-demo",
@@ -74,20 +116,23 @@ open class FakeRiderMissionRepository(
             )
         }
 
-    override suspend fun reportProblem(missionId: String, reason: String, idempotencyKey: String?): RiderMission =
-        updateMission(missionId) { it.copy(status = MissionStatus.PROBLEM_REPORTED, problemMetadata = reason) }
+    override suspend fun reportProblem(missionId: String, report: RiderProblemReport): RiderMission =
+        updateMission(missionId) { mission ->
+            val carrying = mission.pickupAt != null
+            mission.copy(
+                status = MissionStatus.PROBLEM_REPORTED,
+                incident = RiderIncident(
+                    holder = if (carrying) RiderParcelHolder.RIDER else RiderParcelHolder.MERCHANT,
+                    nextAction = if (carrying) RiderIncidentAction.KEEP_PARCEL_AND_CONTACT_OPERATIONS else RiderIncidentAction.WAIT_FOR_OPERATIONS,
+                    awaitingOperations = true,
+                    reason = report.draft.reason,
+                    note = report.draft.note,
+                ),
+            )
+        }
 
-    override suspend fun courierAvailability(courierId: String): CourierAvailabilityState =
-        CourierAvailabilityState(
-            courierId = courierId,
-            status = CourierAvailabilityStatus.ACTIVE,
-            paused = false,
-            pausedReason = null,
-            pausedBy = null,
-            pausedAt = null,
-            pausedUntil = null,
-            updatedAt = null,
-        )
+    override suspend fun workAvailability(): RiderWorkAvailability =
+        RiderWorkAvailability(canTakeNewWork = true, reason = null)
 
     override fun activeRoute(): RiderRoutePlan = DemoRiderData.routePlan
 

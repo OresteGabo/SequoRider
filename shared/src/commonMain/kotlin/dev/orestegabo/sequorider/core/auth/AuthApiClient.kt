@@ -7,6 +7,7 @@ import io.ktor.client.plugins.ClientRequestException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.accept
@@ -84,31 +85,27 @@ class AuthApiClient(
     }
 
     suspend fun currentUser(accessToken: String): CurrentUser =
-        try {
+        authenticatedRequest(AuthUserMessage.ProfileLoadFailed) {
             httpClient.get(apiUrl("auth/me")) {
                 bearerAuth(accessToken)
             }.body()
-        } catch (error: RiderAuthHttpException) {
-            throw AuthApiException(
-                statusCode = error.statusCode,
-                userMessage = AuthUserMessage.ProfileLoadFailed,
-                cause = error,
-            )
         }
 
     suspend fun refreshSession(refreshToken: String): AuthSession =
-        try {
+        authenticatedRequest(AuthUserMessage.SessionRestoreFailed) {
             httpClient.post(apiUrl("auth/refresh")) {
                 headers { append(HttpHeaders.ContentType, ContentType.Application.Json.toString()) }
                 setBody(RefreshRequest(refreshToken = refreshToken, deviceId = deviceIdProvider()))
             }.body()
-        } catch (error: RiderAuthHttpException) {
-            throw AuthApiException(
-                statusCode = error.statusCode,
-                userMessage = AuthUserMessage.SessionRestoreFailed,
-                cause = error,
-            )
         }
+
+    private suspend inline fun <T> authenticatedRequest(message: AuthUserMessage, request: () -> T): T = try {
+        request()
+    } catch (error: RiderAuthHttpException) {
+        throw AuthApiException(error.statusCode, message, error)
+    } catch (error: ResponseException) {
+        throw AuthApiException(error.response.status.value, message, error)
+    }
 
     suspend fun logout(refreshToken: String) {
         try {
@@ -219,7 +216,7 @@ data class CurrentUser(
 }
 
 fun CurrentUser.hasRiderAccess(): Boolean =
-    active && roles.any { it.equals("COURIER", ignoreCase = true) }
+    active && status.equals("ACTIVE", ignoreCase = true) && roles.any { it.equals("COURIER", ignoreCase = true) }
 
 class AuthApiException(
     val statusCode: Int?,
@@ -240,6 +237,7 @@ enum class AuthUserMessage {
     ProfileLoadFailed,
     SessionRestoreFailed,
     RiderRoleRequired,
+    RiderAccountUnavailable,
 }
 
 @Serializable

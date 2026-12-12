@@ -118,6 +118,32 @@ class AcceptanceSupportTest(unittest.TestCase):
         (app / "external").symlink_to(outside)
         with self.assertRaises(ValueError): support.app_payload_metadata(app)
 
+    def test_staging_uses_only_the_configured_google_clients_and_callback(self):
+        info = {
+            "GIDClientID": "100-test-normal.apps.googleusercontent.com",
+            "GIDServerClientID": "100-test-web.apps.googleusercontent.com",
+            "CFBundleURLTypes": [{"CFBundleURLSchemes": ["com.googleusercontent.apps.100-test-normal", "sequo"]}],
+        }
+        self.assertTrue(support.ios_staging_google_configuration(info,
+                        "200-test-ios.apps.googleusercontent.com", "200-test-web.apps.googleusercontent.com"))
+        self.assertEqual("200-test-ios.apps.googleusercontent.com", info["GIDClientID"])
+        self.assertEqual("200-test-web.apps.googleusercontent.com", info["GIDServerClientID"])
+        self.assertEqual([{"CFBundleURLSchemes": ["sequo"]},
+                          {"CFBundleURLSchemes": ["com.googleusercontent.apps.200-test-ios"]}], info["CFBundleURLTypes"])
+
+    def test_staging_without_its_own_google_clients_fails_closed(self):
+        normal_client = "100-test-normal.apps.googleusercontent.com"
+        info = {"GIDClientID": normal_client,
+                "CFBundleURLTypes": [{"CFBundleURLSchemes": ["com.googleusercontent.apps.100-test-normal"]}]}
+        self.assertFalse(support.ios_staging_google_configuration(info, "", ""))
+        self.assertNotIn("GIDClientID", info)
+        self.assertEqual([], info["CFBundleURLTypes"])
+        for ios_client, web_client in [(normal_client, "100-other.apps.googleusercontent.com"),
+                ("200-test-ios.apps.googleusercontent.com", ""),
+                ("200-test-ios.apps.googleusercontent.com", "300-test-web.apps.googleusercontent.com")]:
+            with self.assertRaises(ValueError):
+                support.ios_staging_google_configuration({"GIDClientID": normal_client}, ios_client, web_client)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,14 +3,38 @@ package dev.orestegabo.sequorider
 import dev.orestegabo.sequorider.feature.settings.*
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.MissionDestinationType
+import dev.orestegabo.sequorider.model.RiderStopLocation
+import dev.orestegabo.sequorider.ui.route.dialableRiderNumber
+import dev.orestegabo.sequorider.ui.route.directionsTarget
 import dev.orestegabo.sequorider.ui.route.RiderMissionStep
 import dev.orestegabo.sequorider.ui.route.riderMissionStep
+import dev.orestegabo.sequorider.ui.history.compactHistoryTimestamp
 import dev.orestegabo.sequorider.core.network.riderAccessDenied
 import dev.orestegabo.sequorider.core.missions.RiderMissionApiException
 import dev.orestegabo.sequorider.core.network.SequoApiException
 import kotlin.test.*
 
 class RiderPresentationTest {
+    @Test fun directionsUseOnlyKnownAddressesOrValidPinsAndDialOnlyNumbers() {
+        val pinOnly = RiderStopLocation(address = "", latitude = 6.1, longitude = 1.2).directionsTarget()
+        assertEquals("6.1,1.2", pinOnly?.pin?.coordinates)
+        assertEquals("", pinOnly?.query)
+        val landmark = RiderStopLocation(address = "  Fixture landmark  ", latitude = Double.NaN, longitude = 1.2)
+        assertEquals("Fixture landmark", landmark.directionsTarget()?.query)
+        assertNull(landmark.directionsTarget()?.pin)
+        assertNull(RiderStopLocation(address = "", latitude = 0.0, longitude = 0.0).directionsTarget())
+        assertNull(RiderStopLocation(address = "", latitude = 6.1).directionsTarget())
+        assertEquals("+22890000000", " +228 90-00 (00) 00 ".dialableRiderNumber())
+        assertNull("+22890000000;ext=1".dialableRiderNumber())
+        assertNull("tel:+22890000000".dialableRiderNumber())
+    }
+
+    @Test fun historyTimestampKeepsTheRecordedZoneAtMinutePrecision() {
+        assertEquals("2026-11-08 22:37 UTC", compactHistoryTimestamp("2026-11-08T22:37:57.816Z"))
+        assertEquals("2026-11-09 00:37 +02:00", compactHistoryTimestamp("2026-11-09T00:37:57+02:00"))
+        assertEquals("-", compactHistoryTimestamp("-"))
+    }
+
     @Test fun onlyTheActualNextCustodyStepIsShownAndTerminalMissionsHaveNoTransition() {
         val destinations = MissionDestinationType.entries
         for (destination in destinations) {
@@ -58,6 +82,31 @@ class RiderPresentationTest {
         assertNotEquals(missionStatusText(MissionStatus.PICKED_UP_FROM_SELLER, AppLanguage.English),
             missionStatusText(MissionStatus.PICKED_UP_FROM_SELLER, AppLanguage.French))
     }
+
+    @Test fun essentialFieldActionsHaveReadableEnglishAndFrenchLabels() {
+        val controls = listOf(
+            RiderText.DeliveryPinRequired,
+            RiderText.HideKeyboard,
+            RiderText.ConfirmDelivery,
+            RiderText.Retry,
+            RiderText.Support,
+            RiderText.OpenSequoHelp,
+            RiderText.RiderSupportInstructions,
+            RiderText.SignOut,
+            RiderText.NavWork,
+            RiderText.NavLog,
+            RiderText.NavPay,
+            RiderText.NavMe,
+        )
+        controls.forEach { control ->
+            val english = appText(control, AppLanguage.English)
+            val french = appText(control, AppLanguage.French)
+            assertNotEquals(control.name, french)
+            assertNotEquals(english, french)
+            assertTrue(english.isNotBlank() && french.isNotBlank())
+        }
+    }
+
     @Test fun timingUsesOnlyTimingDataAndNeverALifecycleStatus() {
         for (language in AppLanguage.entries) {
             val unknown = appText(RiderText.NotAvailableYet, language)

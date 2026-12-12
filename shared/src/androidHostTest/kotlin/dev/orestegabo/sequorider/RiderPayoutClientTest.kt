@@ -4,13 +4,20 @@ import com.sun.net.httpserver.HttpServer
 import dev.orestegabo.sequorider.core.network.SequoApiException
 import dev.orestegabo.sequorider.core.payout.NetworkRiderPayoutRepository
 import dev.orestegabo.sequorider.core.payout.RiderPayoutApiClient
-import dev.orestegabo.sequorider.model.PayoutEntryStatus
 import dev.orestegabo.sequorider.feature.settings.RiderText
+import dev.orestegabo.sequorider.model.DemoRiderData
+import dev.orestegabo.sequorider.model.PayoutEntryStatus
+import dev.orestegabo.sequorider.model.payEstimateCfa
+import dev.orestegabo.sequorider.ui.payout.ledgerAmount
+import dev.orestegabo.sequorider.ui.payout.ledgerStatusLabel
 import dev.orestegabo.sequorider.ui.payout.payoutReference
+import dev.orestegabo.sequorider.ui.payout.recordedPayEntries
+import dev.orestegabo.sequorider.ui.payout.showsIndependentEarnings
 import java.net.InetSocketAddress
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -73,7 +80,30 @@ class RiderPayoutClientTest {
             assertEquals("Debit", records[2].direction)
             assertEquals(PayoutEntryStatus.NOT_APPLICABLE, records.last().status)
             assertEquals(false, records.last().payableToRider)
+            assertTrue(current.showsIndependentEarnings(records))
+            assertEquals(listOf("earning", "hold", "correction", "unverified"), records.recordedPayEntries().map { it.id })
+            assertEquals(RiderText.RecordedBalanceImpact to -100, records[1].ledgerAmount())
+            assertEquals(RiderText.RecordedPayImpact to -50, records[2].ledgerAmount())
+            assertEquals(RiderText.RecordedAmount to 200, records[3].ledgerAmount())
+            assertEquals(RiderText.LedgerEntryReview, records[3].copy(status = PayoutEntryStatus.PAID).ledgerStatusLabel())
+            assertEquals(RiderText.LedgerHoldReleased, records[1].copy(direction = "Credit").ledgerStatusLabel())
         }
+    }
+
+    @Test
+    fun keepsZeroNetHistoricalEarningsAndSuppressesPerDeliverySalaryEstimates() = runBlocking<Unit> {
+        fixture(summary, "[]") { repository ->
+            val zeroNetHistory = repository.summary().copy(earnedTotalCfa = 0, availableCfa = 0, onHoldCfa = 0)
+            assertTrue(zeroNetHistory.showsIndependentEarnings(emptyList()))
+            assertFalse(zeroNetHistory.copy(settledMissionCount = 0).showsIndependentEarnings(emptyList()))
+        }
+
+        val offer = DemoRiderData.missions.first().copy(expectedPayoutCfa = 975)
+        assertEquals(975, offer.copy(assignmentWorkforceType = "Freelancer").payEstimateCfa())
+        assertEquals(975, offer.copy(assignmentWorkforceType = null).payEstimateCfa())
+        assertNull(offer.copy(assignmentWorkforceType = "SEQUO_SALARIED").payEstimateCfa())
+        assertNull(offer.copy(assignmentWorkforceType = "SequoSalaried").payEstimateCfa())
+        assertNull(offer.copy(expectedPayoutCfa = -1).payEstimateCfa())
     }
 
     @Test
