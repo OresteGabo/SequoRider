@@ -57,7 +57,7 @@ The helper produces a debug-signed `.staging` APK with HTTPS transport. On the r
 
 ### iPhone archive and TestFlight
 
-The Rider staging TestFlight app uses bundle ID `dev.orestegabo.sequorider.SequoRider.staging`. Use this app record for staging uploads and keep the normal Rider bundle `dev.orestegabo.sequorider.SequoRider` on its ordinary release target.
+The Rider staging TestFlight app is `6846104258`, bundle ID `dev.orestegabo.sequorider.SequoRider.staging`. Use this app record for staging uploads and keep the normal Rider bundle `dev.orestegabo.sequorider.SequoRider` on its ordinary release target. [Staging app in App Store Connect](https://appstoreconnect.apple.com/apps/6846104258)
 
 Set `RIDER_STAGING_BUILD_NUMBER` to a new positive build number of up to four digits. For offline iPhoneOS archive inspection, run:
 
@@ -75,7 +75,7 @@ The helper writes `build/acceptance/<release>/<platform>/build-target.json` unle
 
 ## TestFlight with the live API
 
-For the live API beta, use the normal `PRODUCTION` release target with `https://api.sequoservice.com`, the existing Google configuration, and the normal bundle ID `dev.orestegabo.sequorider.SequoRider`. Verify those values in the Release archive and use Xcode Organizer to distribute it to the normal Sequo Rider app record in App Store Connect. This is a separate upload destination from the staging app. Verify the signed build, Apple processing and export compliance before adding the build to a TestFlight group. Record the approved rider and deployed API revision before a live journey is counted as acceptance. · [Launch checklist](docs/RIDER_LAUNCH_CHECKLIST.md)
+For the live API beta, use the normal `PRODUCTION` release target with `https://api.sequoservice.com`, the existing Google configuration, and the normal bundle ID `dev.orestegabo.sequorider.SequoRider`. Verify those values in the Release archive and use Xcode Organizer to distribute it to App Store Connect app `6846122345`. This is a separate upload destination from the staging app. Verify the signed build, Apple processing and export compliance before adding the build to a TestFlight group. Record the approved rider and deployed API revision before a live journey is counted as acceptance. [Rider TestFlight](https://appstoreconnect.apple.com/apps/6846122345/testflight) · [Launch checklist](docs/RIDER_LAUNCH_CHECKLIST.md)
 
 ## Verification
 
