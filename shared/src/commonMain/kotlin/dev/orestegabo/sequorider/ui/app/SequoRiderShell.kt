@@ -1270,7 +1270,8 @@ fun SequoRiderShell(
         } else null
         val availabilityLabel = when {
             availabilityWriteInProgress -> RiderText.HomeAvailabilityUpdating
-            missionsOffline || networkAvailable == false -> RiderText.HomeOffline
+            networkAvailable == false -> RiderText.HomeOffline
+            missionsAccessDenied || missionsOffline -> RiderText.HomeAvailabilityUnknown
             workAvailability?.reason == RiderWorkBlockReason.PAUSED -> RiderText.WorkUnavailable
             workAvailability?.reason == RiderWorkBlockReason.SELF_PAUSED -> RiderText.HomeOffersPaused
             workAvailability?.canTakeNewWork == true || workAvailability?.reason == RiderWorkBlockReason.AT_CAPACITY -> RiderText.HomeOnline
@@ -1280,7 +1281,7 @@ fun SequoRiderShell(
         val canChangeAvailability = workAvailability?.canChangeAvailability == true && !availabilityWriteInProgress &&
             !missionsAccessDenied && !missionsOffline && networkAvailable != false
         val offersEnabled = workAvailability?.availableForOffers ?: (workAvailability?.canTakeNewWork == true)
-        val payoutHistoryKnown = payoutSummary != null && !payoutOffline && !payoutAccessDenied
+        val confirmedPayoutSummary = payoutSummary.takeUnless { payoutLoading || payoutOffline || payoutAccessDenied }
         val courseHistory: @Composable () -> Unit = {
             HistoryScreen(
                 missions = missions,
@@ -1289,7 +1290,7 @@ fun SequoRiderShell(
                 isOffline = missionsOffline,
                 accessDenied = missionsAccessDenied,
                 payoutHistory = payoutHistory,
-                payoutHistoryKnown = payoutHistoryKnown,
+                payoutSummary = confirmedPayoutSummary,
                 now = activityNow,
                 onRefresh = ::refreshEarningsAndTrips,
                 onRetry = ::refreshEarningsAndTrips,
@@ -1406,8 +1407,8 @@ fun SequoRiderShell(
                     when (currentSection) {
                         RiderSection.Home -> {
                             val missionListKnown = missionListConfirmed && !missionsAccessDenied && !missionsOffline
-                            val overview = remember(missions, missionListKnown, payoutSummary, payoutHistory, activityNow) {
-                                riderHomeOverview(missions, missionListKnown, payoutSummary, payoutHistory, activityNow)
+                            val overview = remember(missions, missionListKnown, confirmedPayoutSummary, payoutHistory, activityNow) {
+                                riderHomeOverview(missions, missionListKnown, confirmedPayoutSummary, payoutHistory, activityNow)
                             }
                             val offer = missions.firstOrNull {
                                 it.status == MissionStatus.OFFERED_TO_COURIER && missionListKnown &&
@@ -1415,13 +1416,15 @@ fun SequoRiderShell(
                             }
                             val route = if (missionListKnown) homeRoute() else null
                             val status = when {
-                                missionsAccessDenied -> RiderHomeStatus.Unavailable
-                                missionsOffline || networkAvailable == false -> RiderHomeStatus.Offline
+                                missionsAccessDenied -> RiderHomeStatus.AccessDenied
+                                networkAvailable == false -> RiderHomeStatus.Offline
+                                missionsOffline -> RiderHomeStatus.LoadFailed
                                 offer != null -> RiderHomeStatus.OfferAvailable
                                 route != null -> RiderHomeStatus.OnRoute
                                 missionsLoading || !missionListConfirmed || availabilityWriteInProgress -> RiderHomeStatus.Loading
                                 workAvailability?.reason in setOf(RiderWorkBlockReason.PAUSED, RiderWorkBlockReason.SELF_PAUSED) -> RiderHomeStatus.Paused
                                 workAvailability?.canTakeNewWork == true -> RiderHomeStatus.Searching
+                                workAvailability == null -> RiderHomeStatus.LoadFailed
                                 else -> RiderHomeStatus.Unavailable
                             }
                             RiderHomeScreen(
@@ -1579,7 +1582,8 @@ fun SequoRiderShell(
                             isLoading = payoutLoading,
                             accessDenied = payoutAccessDenied,
                             isDemo = useLocalDemo,
-                            isOffline = payoutOffline,
+                            isOffline = payoutNetworkUnavailable,
+                            readFailed = payoutOffline,
                             onRefresh = ::refreshEarningsAndTrips,
                             onRetry = ::refreshEarningsAndTrips,
                             modifier = Modifier.fillMaxSize(),

@@ -69,12 +69,16 @@ import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.feature.settings.missionModeText
 import dev.orestegabo.sequorider.feature.settings.missionPlaceText
 import dev.orestegabo.sequorider.model.PayoutHistoryItem
+import dev.orestegabo.sequorider.model.PayoutSummary
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.ui.chrome.navigationIcon
 import dev.orestegabo.sequorider.ui.components.RiderEmptyState
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
 import dev.orestegabo.sequorider.ui.missions.missionAccent
+import dev.orestegabo.sequorider.ui.payout.RiderEarningsPeriod
+import dev.orestegabo.sequorider.ui.payout.riderEarningsPeriod
+import dev.orestegabo.sequorider.ui.payout.showsIndependentEarnings
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -89,7 +93,7 @@ fun HistoryScreen(
     modifier: Modifier = Modifier,
     localMode: Boolean = false,
     payoutHistory: List<PayoutHistoryItem> = emptyList(),
-    payoutHistoryKnown: Boolean = false,
+    payoutSummary: PayoutSummary? = null,
     now: Instant = Clock.System.now(),
 ) {
     var selectedFilter by remember { mutableStateOf(HistoryFilter.All) }
@@ -106,16 +110,15 @@ fun HistoryScreen(
                 (search.isEmpty() || entry.reference?.contains(search, ignoreCase = true) == true)
         }.groupBy { it.time?.lomeDay() }
     }
-    val today = now.lomeDay()
-    val completions = if (!accessDenied && !isLoading && !isOffline) {
-        entries.count { entry -> entry.completedAt?.let { it <= now && it.lomeDay() == today } == true }
-    } else null
-    val earningsAvailable = payoutHistoryKnown && !accessDenied && !localMode
-    val earnings = remember(earningsAvailable, payoutHistory, now) {
-        if (earningsAvailable) payoutHistory.historyRecordedEarnings(now) else null
+    val missionsKnown = !accessDenied && !isLoading && !isOffline
+    val todaySummary = remember(missionsKnown, missions, payoutHistory, now) {
+        riderEarningsPeriod(RiderEarningsPeriod.Today, payoutHistory, missions, missionsKnown, now)
     }
-    val earningsByMission = remember(earningsAvailable, payoutHistory) {
-        if (earningsAvailable) payoutHistory.historyEarningsByMission() else emptyMap()
+    val completions = todaySummary.completedTrips
+    val earningsAvailable = !accessDenied && !localMode && payoutSummary?.showsIndependentEarnings(payoutHistory) == true
+    val earnings = todaySummary.earningsCfa.takeIf { earningsAvailable }
+    val earningsByMission = remember(earningsAvailable, payoutHistory, now) {
+        if (earningsAvailable) payoutHistory.historyEarningsByMission(now) else emptyMap()
     }
     val readFailed = accessDenied || isOffline
     val statusText = when {
@@ -179,7 +182,7 @@ fun HistoryScreen(
         days.forEach { (date, entriesOnDate) ->
             item(key = "history-heading-${date.orEmpty()}") {
                 val label = when (date) {
-                    today -> historyText("Today", "Aujourd’hui")
+                    now.lomeDay() -> historyText("Today", "Aujourd’hui")
                     null -> historyText("Unknown date", "Date inconnue")
                     else -> historyDateLabel(date)
                 }

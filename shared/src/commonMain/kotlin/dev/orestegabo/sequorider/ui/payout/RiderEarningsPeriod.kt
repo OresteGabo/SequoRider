@@ -2,6 +2,7 @@ package dev.orestegabo.sequorider.ui.payout
 
 import dev.orestegabo.sequorider.model.PayoutEntryStatus
 import dev.orestegabo.sequorider.model.PayoutHistoryItem
+import dev.orestegabo.sequorider.model.PayoutSummary
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.platform.parseRiderHistoryInstant
 import dev.orestegabo.sequorider.ui.history.historyEntries
@@ -62,7 +63,7 @@ private data class DatedLedgerEntry(val item: PayoutHistoryItem, val recordedAt:
 private fun List<DatedLedgerEntry>.earningsCfaIn(range: ClosedRange<Instant>): Long? {
     var total = 0L
     for ((item, recordedAt) in this) {
-        if (item.status != PayoutEntryStatus.AVAILABLE && item.status != PayoutEntryStatus.CORRECTED) continue
+        if (!item.isRecordedEarning()) continue
         // Without a posting time an earnings entry cannot be assigned to any period.
         if (recordedAt == null) return null
         if (recordedAt !in range) continue
@@ -71,5 +72,15 @@ private fun List<DatedLedgerEntry>.earningsCfaIn(range: ClosedRange<Instant>): L
     }
     return total
 }
+
+internal fun PayoutHistoryItem.isRecordedEarning(): Boolean =
+    status == PayoutEntryStatus.AVAILABLE || status == PayoutEntryStatus.CORRECTED
+
+internal fun List<PayoutHistoryItem>.recordedPayEntries(): List<PayoutHistoryItem> =
+    filter { it.status != PayoutEntryStatus.NOT_APPLICABLE }
+
+internal fun PayoutSummary.showsIndependentEarnings(history: List<PayoutHistoryItem>): Boolean =
+    payable || (earnedTotalCfa ?: 0) > 0 || (settledMissionCount ?: 0) > 0 || availableCfa > 0 || onHoldCfa > 0 ||
+        history.any { it.isRecordedEarning() || it.status == PayoutEntryStatus.ON_HOLD }
 
 private const val SecondsPerDay = 86_400L

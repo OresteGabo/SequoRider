@@ -4,6 +4,9 @@ import dev.orestegabo.sequorider.model.DemoRiderData
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.PayoutEntryStatus
 import dev.orestegabo.sequorider.ui.home.riderHomeOverview
+import dev.orestegabo.sequorider.ui.history.historyEarningsByMission
+import dev.orestegabo.sequorider.ui.payout.RiderEarningsPeriod
+import dev.orestegabo.sequorider.ui.payout.riderEarningsPeriod
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -21,21 +24,22 @@ class RiderHomeOverviewTest {
             mission.copy(id = "malformed", deliveredAt = null, createdAt = "2026-12-30T00:15:00Z"),
             mission.copy(id = "cancelled", status = MissionStatus.CANCELLED, deliveredAt = "2026-12-30T00:20:00Z"),
         )
-        val credit = DemoRiderData.payoutHistory.first().copy(createdAt = "2026-12-30T00:06:00Z")
+        val credit = DemoRiderData.payoutHistory.first().copy(createdAt = "2026-12-30T00:06:00Z", payableAmountCfa = 1500)
         val entries = listOf(
             credit,
             credit.copy(id = "prior-credit", missionId = "yesterday", createdAt = "2026-12-29T23:59:59Z"),
             credit.copy(id = "hold", status = PayoutEntryStatus.ON_HOLD),
             credit.copy(id = "debit", missionId = "adjustment", status = PayoutEntryStatus.CORRECTED, direction = "Debit",
-                payableAmountCfa = 100),
+                account = "Adjustment", payableAmountCfa = 200),
         )
         val overview = riderHomeOverview(missions, true, DemoRiderData.payoutSummary, entries, now)
 
         assertEquals(1, overview.metrics.completedMissions)
-        assertEquals(400L, overview.metrics.earningsCfa)
-        assertNull(overview.metrics.distanceKm)
+        assertEquals(1300L, overview.metrics.earningsCfa)
+        assertEquals(1300L, riderEarningsPeriod(RiderEarningsPeriod.Today, entries, missions, true, now).earningsCfa)
         assertEquals(completedToday, overview.latestActivity?.mission)
-        assertEquals(500, overview.latestActivity?.recordedPayCfa)
+        assertEquals(1500L, overview.latestActivity?.recordedPayCfa)
+        assertEquals(mapOf(completedToday.id to 1500L, "yesterday" to 1500L), entries.historyEarningsByMission(now))
     }
 
     @Test
@@ -45,7 +49,7 @@ class RiderHomeOverviewTest {
         assertNull(unavailable.metrics.completedMissions)
         assertNull(unavailable.metrics.earningsCfa)
 
-        val salaried = riderHomeOverview(emptyList(), true, DemoRiderData.payoutSummary.copy(payable = false), emptyList(), now)
+        val salaried = riderHomeOverview(emptyList(), true, DemoRiderData.payoutSummary.copy(payable = false, availableCfa = 0), emptyList(), now)
         assertEquals(0, salaried.metrics.completedMissions)
         assertNull(salaried.metrics.earningsCfa)
     }

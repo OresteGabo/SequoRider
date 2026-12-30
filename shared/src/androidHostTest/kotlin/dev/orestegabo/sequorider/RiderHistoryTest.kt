@@ -115,7 +115,9 @@ class RiderHistoryTest {
         val onHold = credit.copy(id = "hold", status = PayoutEntryStatus.ON_HOLD)
         val records = listOf(credit, credit, correction, wrongAccount, missingDirection, onHold)
 
-        assertEquals(mapOf("completed-mission" to 1200L), records.historyEarningsByMission())
+        val now = Instant.parse("2026-12-10T08:00:00Z")
+        assertEquals(mapOf("completed-mission" to 1200L), records.filterNot { it == missingDirection }.historyEarningsByMission(now))
+        assertEquals(emptyMap(), records.historyEarningsByMission(now))
     }
 
     @Test

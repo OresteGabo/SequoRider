@@ -55,18 +55,16 @@ import dev.orestegabo.sequorider.platform.formatRiderHistoryTime
 import dev.orestegabo.sequorider.ui.chrome.navigationIcon
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
 import dev.orestegabo.sequorider.ui.missions.missionAccent
-import kotlin.math.roundToLong
 import kotlin.time.Clock
 
 internal data class RiderHomeMetrics(
     val earningsCfa: Long? = null,
     val completedMissions: Int? = null,
-    val distanceKm: Double? = null,
 )
 
-internal data class RiderHomeActivity(val mission: RiderMission, val recordedPayCfa: Int? = null)
+internal data class RiderHomeActivity(val mission: RiderMission, val recordedPayCfa: Long? = null)
 
-internal enum class RiderHomeStatus { Loading, Searching, OfferAvailable, OnRoute, Paused, Unavailable, Offline }
+internal enum class RiderHomeStatus { Loading, Searching, OfferAvailable, OnRoute, Paused, Unavailable, Offline, LoadFailed, AccessDenied }
 
 @Composable
 internal fun RiderHomeScreen(
@@ -99,12 +97,10 @@ internal fun RiderHomeScreen(
 
 @Composable
 private fun HomeToday(metrics: RiderHomeMetrics) {
-    val language = LocalAppLanguage.current
     val colors = MaterialTheme.colorScheme
     val tiles = listOf(
         HomeMetricTile(metrics.earningsCfa?.homeCfa(), homeText("Recorded earnings", "Gains enregistrés")),
         HomeMetricTile(metrics.completedMissions?.toString(), homeText("Deliveries", "Livraisons")),
-        HomeMetricTile(metrics.distanceKm?.homeDistance(language), homeText("Distance", "Distance")),
     )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -207,7 +203,9 @@ private fun HomeAvailability(
                         if (route.isNotEmpty()) Text(route, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                     }
                 }
-            } else if (status == RiderHomeStatus.Offline || status == RiderHomeStatus.Unavailable) {
+            } else if (status in setOf(RiderHomeStatus.Offline, RiderHomeStatus.Unavailable,
+                    RiderHomeStatus.LoadFailed, RiderHomeStatus.AccessDenied)
+            ) {
                 TextButton(onClick = onRefresh) { Text(appText(RiderText.Refresh)) }
             }
             Surface(
@@ -217,7 +215,7 @@ private fun HomeAvailability(
             ) {
                 val zoneValue = zone?.trim()?.takeIf(String::isNotBlank)?.let { missionPlaceText(it) }
                 val zoneLabel = if (zoneValue != null) homeText("Zone: $zoneValue", "Zone : $zoneValue")
-                else homeText("Zone not set", "Zone non renseignée")
+                else homeText("Zone information unavailable", "Informations de zone indisponibles")
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 7.dp)) {
                     val contentColor = if (active) accent else colors.onSurfaceVariant
                     if (maxWidth >= 280.dp * LocalDensity.current.fontScale) {
@@ -329,8 +327,8 @@ private fun HomeLatestActivity(activity: RiderHomeActivity?, known: Boolean, onH
         else homeText("Mission $missionReference completed", "Course $missionReference terminée")
         val time = mission.homeCompletionTime(language)
         val route = listOfNotNull(mission.homeRoute().takeIf(String::isNotEmpty), time).joinToString(" · ")
-        val money = activity.recordedPayCfa?.takeIf { it != 0 }?.let { amount ->
-            (if (amount > 0) "+" else "") + amount.toLong().homeCfa()
+        val money = activity.recordedPayCfa?.takeIf { it != 0L }?.let { amount ->
+            (if (amount > 0) "+" else "") + amount.homeCfa()
         }
         Surface(onClick = onHistory, modifier = Modifier.fillMaxWidth(), shape = HomeTileShape, color = colors.surface, border = HomeBorder()) {
             Row(Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -403,6 +401,11 @@ private fun RiderHomeStatus.copy(): HomeAvailabilityCopy = when (this) {
         homeText("Offer search paused", "Recherche en pause"), homeText("You’re currently unavailable for new missions.", "Vous êtes actuellement indisponible pour de nouvelles courses."))
     RiderHomeStatus.Unavailable -> HomeAvailabilityCopy(homeText("Unavailable", "Indisponible"), null,
         homeText("No offers available", "Aucune offre disponible"), homeText("Check your rider availability or contact support.", "Vérifiez votre disponibilité ou contactez l’assistance."))
+    RiderHomeStatus.LoadFailed -> HomeAvailabilityCopy(homeText("Unavailable", "Indisponible"), null,
+        homeText("Could not check for missions", "Impossible de consulter les courses"),
+        homeText("Refresh to try again.", "Actualisez pour réessayer."))
+    RiderHomeStatus.AccessDenied -> HomeAvailabilityCopy(homeText("Access denied", "Accès refusé"), null,
+        homeText("Mission access unavailable", "Accès aux courses indisponible"), appText(RiderText.MissionReadDenied))
     RiderHomeStatus.Offline -> HomeAvailabilityCopy(homeText("Offline", "Hors ligne"), null,
         homeText("You’re offline", "Vous êtes hors ligne"), homeText("Reconnect to check for new missions.", "Reconnectez-vous pour consulter les nouvelles courses."))
 }
@@ -430,11 +433,4 @@ private fun Long.homeCfa(): String {
     val rawValue = toString()
     val magnitude = rawValue.removePrefix("-").reversed().chunked(3).joinToString(" ").reversed()
     return if (this < 0) "-$magnitude CFA" else "$magnitude CFA"
-}
-
-private fun Double.homeDistance(language: AppLanguage): String? {
-    if (!isFinite() || this < 0 || this > Long.MAX_VALUE / 10.0) return null
-    val tenths = (this * 10).roundToLong()
-    val separator = if (language == AppLanguage.French) ',' else '.'
-    return if (tenths % 10 == 0L) "${tenths / 10} km" else "${tenths / 10}$separator${tenths % 10} km"
 }

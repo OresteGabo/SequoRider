@@ -92,16 +92,17 @@ fun PayoutScreen(
     missionListKnown: Boolean = false,
     availabilityWriteFailed: Boolean = false,
     now: Instant = Clock.System.now(),
+    readFailed: Boolean = false,
 ) {
     var period by remember { mutableStateOf(RiderEarningsPeriod.Today) }
     var sheet by remember { mutableStateOf<EarningsSheet?>(null) }
-    val actual = summary.takeUnless { isLoading || isOffline || accessDenied }
-    val readFailed = isOffline || accessDenied
-    val retry = if (readFailed) onRetry else onRefresh
+    val actual = summary.takeUnless { isLoading || isOffline || readFailed || accessDenied }
+    val retry = if (isOffline || readFailed || accessDenied) onRetry else onRefresh
     val readStatus = when {
         accessDenied -> RiderText.PayoutAccessDenied
         isLoading -> RiderText.PayoutLoading
-        isOffline -> RiderText.PayoutOffline
+        isOffline -> RiderText.PayoutNoConnection
+        readFailed -> RiderText.PayoutOffline
         actual == null -> RiderText.NotAvailableYet
         else -> null
     }
@@ -547,13 +548,6 @@ private fun Long.earningsCfa(signed: Boolean = false): String {
     }
     return "$sign$digits CFA"
 }
-
-internal fun List<PayoutHistoryItem>.recordedPayEntries(): List<PayoutHistoryItem> =
-    filter { it.status != PayoutEntryStatus.NOT_APPLICABLE }
-
-internal fun PayoutSummary.showsIndependentEarnings(history: List<PayoutHistoryItem>): Boolean =
-    payable || (earnedTotalCfa ?: 0) > 0 || (settledMissionCount ?: 0) > 0 || availableCfa > 0 || onHoldCfa > 0 ||
-        history.any { it.status == PayoutEntryStatus.AVAILABLE || it.status == PayoutEntryStatus.CORRECTED || it.status == PayoutEntryStatus.ON_HOLD }
 
 internal fun PayoutHistoryItem.ledgerAmount(): Pair<RiderText, Int> {
     val impact = recordedPayImpactCfa

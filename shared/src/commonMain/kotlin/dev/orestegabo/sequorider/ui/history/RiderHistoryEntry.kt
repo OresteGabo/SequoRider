@@ -3,11 +3,11 @@ package dev.orestegabo.sequorider.ui.history
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
-import dev.orestegabo.sequorider.model.PayoutEntryStatus
 import dev.orestegabo.sequorider.model.PayoutHistoryItem
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.platform.parseRiderHistoryInstant
+import dev.orestegabo.sequorider.ui.payout.isRecordedEarning
 import kotlin.time.Instant
 
 internal enum class RiderHistoryOutcome(val label: RiderText) {
@@ -40,25 +40,22 @@ internal fun List<RiderMission>.historyEntries(): List<RiderHistoryEntry> =
 // Lomé is UTC+0. A calendar day here is independent of the handset's time zone.
 internal fun Instant.lomeDay(): String = toString().substringBefore('T')
 
-internal fun List<PayoutHistoryItem>.historyRecordedEarnings(now: Instant): Long? {
-    val today = now.lomeDay()
-    return recordedCourierPayRows().mapNotNull { item ->
-        val recordedAt = parseRiderHistoryInstant(item.createdAt) ?: return@mapNotNull null
-        if (recordedAt > now || recordedAt.lomeDay() != today) return@mapNotNull null
-        item.recordedPayImpactCfa?.toLong()
-    }.takeIf { it.isNotEmpty() }?.sum()
-}
-
-internal fun List<PayoutHistoryItem>.historyEarningsByMission(): Map<String, Long> =
-    recordedCourierPayRows()
-        .mapNotNull { item -> item.recordedPayImpactCfa?.let { item.missionId to it.toLong() } }
-        .groupBy({ it.first }, { it.second })
-        .mapValues { (_, impacts) -> impacts.sum() }
-
-private fun List<PayoutHistoryItem>.recordedCourierPayRows(): List<PayoutHistoryItem> =
-    filter {
-        it.account == "CourierPayable" && (it.status == PayoutEntryStatus.AVAILABLE || it.status == PayoutEntryStatus.CORRECTED)
-    }.distinctBy { it.id }
+internal fun List<PayoutHistoryItem>.historyEarningsByMission(now: Instant): Map<String, Long> =
+    distinctBy { it.id }
+        // Adjustment entries point to an original ledger record, not a confirmed mission ID.
+        .filter { it.account == "CourierPayable" && it.isRecordedEarning() && it.missionId.isNotBlank() }
+        .groupBy { it.missionId }
+        .mapNotNull { (missionId, entries) ->
+            val posted = entries.filter { entry ->
+                val postedAt = parseRiderHistoryInstant(entry.createdAt) ?: return@mapNotNull null
+                postedAt <= now
+            }
+            if (posted.isEmpty()) return@mapNotNull null
+            val total = posted.sumOf { entry ->
+                entry.recordedPayImpactCfa?.toLong() ?: return@mapNotNull null
+            }
+            missionId to total
+        }.toMap()
 
 private fun RiderMission.historyEntry(): RiderHistoryEntry? {
     if (isInProgress()) return null
