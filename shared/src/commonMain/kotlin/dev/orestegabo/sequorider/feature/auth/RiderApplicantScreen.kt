@@ -128,7 +128,8 @@ internal fun RiderApplicantScreen(
         }?.takeIf { stage == RiderApplicantStage.PENDING }
         val showOfficeStep = (choosingOffice && verification != null) || (visit != null && visit.reference != deferredVisitReference)
         val photoStep = verification?.takeIf { visit == null && !choosingOffice && it.id != deferredVerificationId }
-        val screenInsets = if (showApplicantForm || photoStep != null) {
+        val showPendingStatus = stage == RiderApplicantStage.PENDING && !showOfficeStep && photoStep == null
+        val screenInsets = if (showApplicantForm || photoStep != null || showPendingStatus) {
             Modifier.safeDrawingPadding()
         } else Modifier.safeContentPadding()
         BoxWithConstraints(
@@ -201,11 +202,19 @@ internal fun RiderApplicantScreen(
                 Column(
                     modifier = Modifier.widthIn(max = 510.dp).fillMaxWidth().verticalScroll(scroll)
                         .heightIn(min = if (statusUnavailable) viewportHeight else 0.dp)
-                        .padding(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
-                    verticalArrangement = if (statusUnavailable) Arrangement.SpaceBetween
-                        else Arrangement.spacedBy(SequoDesign.SectionGap),
+                        .padding(horizontal = SequoDesign.ScreenGutter, vertical = if (showPendingStatus) 12.dp else SequoDesign.SectionGap),
+                    verticalArrangement = when {
+                        statusUnavailable -> Arrangement.SpaceBetween
+                        showPendingStatus -> Arrangement.spacedBy(10.dp)
+                        else -> Arrangement.spacedBy(SequoDesign.SectionGap)
+                    },
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(if (statusUnavailable) 32.dp else SequoDesign.SectionGap)) {
+                    val headerGap = when {
+                        statusUnavailable -> 32.dp
+                        showPendingStatus -> 10.dp
+                        else -> SequoDesign.SectionGap
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(headerGap)) {
                         ApplicantBrand(onLanguageChange)
                         when {
                             status == null && errorMessage != null -> ApplicantStatusUnavailable(
@@ -244,7 +253,9 @@ internal fun RiderApplicantScreen(
                         TextButton(
                             onClick = onSignOut,
                             enabled = !isSubmitting,
-                            colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = if (showPendingStatus) colors.primary else colors.onSurfaceVariant,
+                            ),
                         ) {
                             if (statusUnavailable) {
                                 Icon(RiderSettingsIcons.Exit, contentDescription = null, modifier = Modifier.size(18.dp))

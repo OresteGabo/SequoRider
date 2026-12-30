@@ -20,6 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -82,11 +84,11 @@ internal fun RiderApplicantStatusCard(
     ) {
         if (pending) {
             Box(contentAlignment = Alignment.Center) {
-                Box(Modifier.size(142.dp).background(colors.primaryContainer.copy(alpha = 0.48f), CircleShape))
+                Box(Modifier.size(112.dp).background(colors.primaryContainer.copy(alpha = 0.38f), CircleShape))
                 Image(
                     painter = painterResource(Res.drawable.rider_application_waiting_sticker),
                     contentDescription = null,
-                    modifier = Modifier.widthIn(max = 202.dp).fillMaxWidth().aspectRatio(1.09f),
+                    modifier = Modifier.widthIn(max = 144.dp).fillMaxWidth().aspectRatio(1.09f),
                     contentScale = ContentScale.Fit,
                 )
             }
@@ -143,7 +145,7 @@ internal fun RiderApplicantStatusCard(
             ) else if (status.canAccessWorkspace) applicantText(
                 "Your Rider workspace is ready.", "Votre espace livreur est prêt.",
             ) else overview.detail,
-            style = MaterialTheme.typography.bodyMedium,
+            style = if (pending) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
@@ -173,64 +175,111 @@ internal fun RiderApplicantStatusCard(
     } else {
         ApplicantRefresh(isRefreshing, checkAccess, onRefresh, enabled = !busy)
     }
-    RiderApplicantReviewCards(reviewRequests, pending, busy, sendingRequestId, replyFailure, onReply)
+    val remainingRequests = if (pending) reviewRequests.filterNot { it.hasVerificationPhotoReceipt } else reviewRequests
+    RiderApplicantReviewCards(remainingRequests, pending, busy, sendingRequestId, replyFailure, onReply)
+    if (pending) RiderVerificationReceipt(reviewRequests = reviewRequests)
     if (!provisioned) {
+        val reviewLabel = when {
+            approved -> applicantText("Application approved", "Candidature approuvée")
+            rejected -> applicantText("Application declined", "Candidature refusée")
+            officeUnavailable -> applicantText("Office unavailable", "Agence indisponible")
+            waitingForVisit -> applicantText("Waiting for your visit", "En attente de votre visite")
+            onOpenVerification != null -> applicantText("Waiting for verification", "En attente de la vérification")
+            actionRequired -> applicantText("Waiting for your reply", "En attente de votre réponse")
+            else -> applicantText("Awaiting review", "En attente d’examen")
+        }
         ApplicantPanel {
-            Text(applicantText("Application progress", "Suivi de la candidature"),
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                applicantText("Application progress", "Suivi de la candidature"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
             HorizontalDivider(color = colors.outlineVariant)
-            ApplicantTimelineRow(
-                applicantText("Application sent", "Candidature envoyée"), submissionTime,
-                RiderMissionIcons.Check, colors.primaryContainer, colors.onPrimaryContainer,
-            )
-            val reviewLabel = when {
-                approved -> applicantText("Application approved", "Candidature approuvée")
-                rejected -> applicantText("Application declined", "Candidature refusée")
-                officeUnavailable -> applicantText("Office unavailable", "Agence indisponible")
-                waitingForVisit -> applicantText("Waiting for your visit", "En attente de votre visite")
-                onOpenVerification != null -> applicantText("Waiting for verification", "En attente de la vérification")
-                actionRequired -> applicantText("Waiting for your reply", "En attente de votre réponse")
-                else -> applicantText("Awaiting review", "En attente d’examen")
-            }
-            ApplicantTimelineRow(
-                reviewLabel, decisionTime.takeIf { approved || rejected },
-                if (pending) RiderMissionIcons.Clock else decisionIcon,
-                when {
-                    approved -> colors.primaryContainer
-                    rejected -> colors.errorContainer
-                    else -> colors.tertiaryContainer
-                },
-                when {
-                    approved -> colors.onPrimaryContainer
-                    rejected -> colors.onErrorContainer
-                    else -> colors.onTertiaryContainer
-                },
-            )
-            if (!rejected) {
+            Column {
                 ApplicantTimelineRow(
-                    applicantText("Rider workspace", "Espace livreur"),
-                    if (approved) applicantText("Check your access", "Vérifiez votre accès")
-                    else applicantText("After approval", "Après approbation"),
-                    RiderSection.Missions.navigationIcon(), colors.surfaceContainerHigh, colors.onSurfaceVariant,
+                    label = applicantText("Application sent", "Candidature envoyée"),
+                    detail = submissionTime,
+                    icon = RiderMissionIcons.Check,
+                    container = colors.primaryContainer,
+                    tint = colors.onPrimaryContainer,
+                    hasPrevious = false,
+                    hasNext = true,
                 )
+                ApplicantTimelineRow(
+                    label = reviewLabel,
+                    detail = decisionTime.takeIf { approved || rejected },
+                    icon = if (pending) RiderMissionIcons.Clock else decisionIcon,
+                    container = when {
+                        approved -> colors.primaryContainer
+                        rejected -> colors.errorContainer
+                        else -> colors.tertiaryContainer
+                    },
+                    tint = when {
+                        approved -> colors.onPrimaryContainer
+                        rejected -> colors.onErrorContainer
+                        else -> colors.onTertiaryContainer
+                    },
+                    hasPrevious = true,
+                    hasNext = !rejected,
+                )
+                if (!rejected) {
+                    ApplicantTimelineRow(
+                        label = applicantText("Rider workspace", "Espace livreur"),
+                        detail = if (approved) applicantText("Check your access", "Vérifiez votre accès")
+                        else applicantText("After approval", "Après approbation"),
+                        icon = RiderSection.Missions.navigationIcon(),
+                        container = colors.surfaceContainerLow,
+                        tint = colors.onSurfaceVariant,
+                        hasPrevious = true,
+                        hasNext = false,
+                        waiting = pending,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ApplicantTimelineRow(label: String, detail: String?, icon: ImageVector, container: Color, tint: Color) {
+private fun ApplicantTimelineRow(
+    label: String,
+    detail: String?,
+    icon: ImageVector,
+    container: Color,
+    tint: Color,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    waiting: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    val markerSize = 30.dp
+    val verticalPadding = 5.dp
     Row(
-        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
+            .drawBehind {
+                val center = Offset(markerSize.toPx() / 2f, verticalPadding.toPx() + markerSize.toPx() / 2f)
+                if (hasPrevious) drawLine(colors.outlineVariant, Offset(center.x, 0f), center, 1.dp.toPx())
+                if (hasNext) drawLine(colors.outlineVariant, center, Offset(center.x, size.height), 1.dp.toPx())
+            }
+            .padding(vertical = verticalPadding),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
-        Surface(Modifier.size(32.dp), shape = CircleShape, color = container, contentColor = tint) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp)) }
+        Surface(Modifier.size(markerSize), shape = CircleShape, color = container, contentColor = tint) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.titleSmall)
-            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Column(
+            Modifier.weight(1f).align(Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (waiting) colors.onSurfaceVariant else colors.onSurface,
+            )
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
         }
     }
 }

@@ -58,7 +58,7 @@ internal fun RiderApplicantReviewCards(
                         if (canReply) applicantText("More information requested", "Des précisions sont demandées")
                         else applicantText("Request from Sequo", "Demande de Sequo")
                     } else if (request.requiredPhotoKinds.isNotEmpty()) {
-                        applicantText("Verification photos received", "Photos de vérification reçues")
+                        applicantText("Verification response received", "Réponse de vérification reçue")
                     } else applicantText("Reply received", "Réponse reçue"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
