@@ -4,12 +4,18 @@ import dev.orestegabo.sequorider.model.RiderNotification
 import dev.orestegabo.sequorider.model.RiderNotificationPreference
 import dev.orestegabo.sequorider.model.RiderNotificationPreferenceEventType
 
+internal const val RiderNotificationInboxLimit = 50
+
+internal fun List<RiderNotification>.inboxMayHaveUnreadNotifications(): Boolean =
+    size >= RiderNotificationInboxLimit || any { it.unread && !it.archived }
+
 interface RiderNotificationsRepository {
     fun close() = Unit
     suspend fun registerFcmToken(deviceId: String, fcmToken: String, platform: String): Unit
     suspend fun revokeDevice(deviceId: String): Unit
     suspend fun inbox(includeArchived: Boolean = false): List<RiderNotification>
     suspend fun markRead(messageId: String): RiderNotification
+    suspend fun markAllRead()
     suspend fun archive(messageId: String): RiderNotification
     suspend fun unarchive(messageId: String): RiderNotification
     suspend fun effectivePreference(eventType: RiderNotificationPreferenceEventType): RiderNotificationPreference
@@ -33,6 +39,8 @@ class NetworkRiderNotificationsRepository(
 
     override suspend fun markRead(messageId: String): RiderNotification =
         apiClient.markRead(messageId)
+
+    override suspend fun markAllRead() = apiClient.markAllRead()
 
     override suspend fun archive(messageId: String): RiderNotification =
         apiClient.archive(messageId)
@@ -62,6 +70,10 @@ class DemoRiderNotificationsRepository(
 
     override suspend fun markRead(messageId: String): RiderNotification =
         update(messageId) { it.copy(readAt = it.readAt ?: "Local update") }
+
+    override suspend fun markAllRead() {
+        messages = messages.map { if (it.unread && !it.archived) it.copy(readAt = "Local update") else it }
+    }
 
     override suspend fun archive(messageId: String): RiderNotification =
         update(messageId) { it.copy(readAt = it.readAt ?: "Local update", archivedAt = it.archivedAt ?: "Local update") }

@@ -60,7 +60,7 @@ class RiderNotificationsApiClient(
 
     suspend fun inbox(
         includeArchived: Boolean = false,
-        limit: Int = 50,
+        limit: Int = RiderNotificationInboxLimit,
     ): List<RiderNotification> =
         httpClient.get(apiUrl("notifications/inbox")) {
             bearer()
@@ -75,6 +75,12 @@ class RiderNotificationsApiClient(
         httpClient.patch(apiUrl("notifications/inbox/$messageId/read")) {
             bearer()
         }.body<RiderNotificationMessageDto>().toDomain()
+
+    suspend fun markAllRead() {
+        httpClient.patch(apiUrl("notifications/inbox/rider/read-all")) {
+            bearer()
+        }
+    }
 
     suspend fun archive(messageId: String): RiderNotification =
         httpClient.post(apiUrl("notifications/inbox/$messageId/archive")) {

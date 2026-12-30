@@ -282,6 +282,10 @@ enum class RiderNotificationSeverity {
 }
 
 enum class RiderNotificationEventType {
+    ORDER_READY_FOR_PICKUP,
+    DIRECT_DELIVERED,
+    RELAY_PARCEL_DEPOSITED,
+    RELAY_PARCEL_DELAYED,
     RIDER_MISSION_OFFERED,
     RIDER_MISSION_UPDATED,
     RIDER_ACCEPTED_MISSION,

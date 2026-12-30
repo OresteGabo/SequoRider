@@ -2,8 +2,10 @@ package dev.orestegabo.sequorider
 
 import com.sun.net.httpserver.HttpServer
 import dev.orestegabo.sequorider.core.notifications.RiderNotificationDeliveryDto
+import dev.orestegabo.sequorider.core.notifications.RiderNotificationInboxLimit
 import dev.orestegabo.sequorider.core.notifications.RiderNotificationMessageDto
 import dev.orestegabo.sequorider.core.notifications.RiderNotificationsApiClient
+import dev.orestegabo.sequorider.core.notifications.inboxMayHaveUnreadNotifications
 import dev.orestegabo.sequorider.core.notifications.toDomain
 import dev.orestegabo.sequorider.model.RiderNotificationEventType
 import dev.orestegabo.sequorider.model.RiderNotificationMissionTarget
@@ -51,6 +53,33 @@ class RiderNotificationsTest {
         val unknown = offer.copy(eventType = "FUTURE_EVENT").toDomain()
         assertEquals(RiderNotificationEventType.OTHER, unknown.eventType)
         assertNull(unknown.missionTarget)
+        val previouslyRead = offer.copy(readAt = offer.createdAt).toDomain()
+        assertFalse(listOf(previouslyRead).inboxMayHaveUnreadNotifications())
+        val fullPage = List(RiderNotificationInboxLimit) { index -> previouslyRead.copy(id = "read-$index") }
+        assertTrue(fullPage.inboxMayHaveUnreadNotifications())
+    }
+
+    @Test
+    fun markAllReadUsesTheDedicatedRiderEndpointWithoutIndividualMessages() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val request = AtomicReference<List<String?>>()
+        val path = "/api/notifications/inbox/rider/read-all"
+        server.createContext(path) { exchange ->
+            exchange.use {
+                request.set(listOf(it.requestMethod, it.requestURI.toString(), it.requestHeaders.getFirst("Authorization"),
+                    it.requestBody.bufferedReader().use { body -> body.readText() }))
+                it.sendResponseHeaders(204, -1)
+            }
+        }
+        server.start()
+        val client = RiderNotificationsApiClient("http://127.0.0.1:${server.address.port}", { "rider-fixture" })
+        try {
+            client.markAllRead()
+            assertEquals(listOf("PATCH", path, "Bearer rider-fixture", ""), request.get())
+        } finally {
+            client.close()
+            server.stop(0)
+        }
     }
 
     @Test

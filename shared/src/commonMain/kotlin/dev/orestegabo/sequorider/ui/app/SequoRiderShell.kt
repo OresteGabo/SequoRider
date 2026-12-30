@@ -81,6 +81,7 @@ import dev.orestegabo.sequorider.core.notifications.DemoRiderNotificationsReposi
 import dev.orestegabo.sequorider.core.notifications.NetworkRiderNotificationsRepository
 import dev.orestegabo.sequorider.core.notifications.RiderNotificationsApiClient
 import dev.orestegabo.sequorider.core.notifications.RiderNotificationsRepository
+import dev.orestegabo.sequorider.core.notifications.inboxMayHaveUnreadNotifications
 import dev.orestegabo.sequorider.core.payout.DemoPayoutRepository
 import dev.orestegabo.sequorider.core.payout.NetworkRiderPayoutRepository
 import dev.orestegabo.sequorider.core.payout.RiderPayoutApiClient
@@ -138,6 +139,7 @@ import dev.orestegabo.sequorider.ui.missions.CoursesTabs
 import dev.orestegabo.sequorider.ui.missions.MissionOfferScreen
 import dev.orestegabo.sequorider.ui.missions.MissionsScreen
 import dev.orestegabo.sequorider.ui.navigation.RiderBackHandler
+import dev.orestegabo.sequorider.ui.notifications.RiderNotificationsScreen
 import dev.orestegabo.sequorider.ui.navigation.riderBackDestination
 import dev.orestegabo.sequorider.ui.navigation.pilot.RiderOfflinePilotScreen
 import dev.orestegabo.sequorider.ui.payout.PayoutScreen
@@ -299,7 +301,7 @@ fun SequoRiderShell(
     var notificationActionFailed by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var notificationPreferenceSaved by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var includeArchivedNotifications by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
-    var openInboxRequest by remember(notificationsRepository) { mutableStateOf(0) }
+    var inboxOpen by remember(notificationsRepository) { mutableStateOf(false) }
     var authLoading by remember(authRepository) { mutableStateOf(true) }
     var authError by remember { mutableStateOf<RiderText?>(null) }
     var canRetrySavedSession by remember { mutableStateOf(false) }
@@ -659,6 +661,12 @@ fun SequoRiderShell(
         refreshPayout()
     }
 
+    suspend fun reloadNotificationInbox() {
+        notifications = notificationsRepository.inbox(includeArchivedNotifications)
+        notificationsOffline = false
+        notificationsAccessDenied = false
+    }
+
     fun refreshNotifications(
         showLoading: Boolean = true,
         refreshPreference: Boolean = showLoading,
@@ -674,13 +682,7 @@ fun SequoRiderShell(
                 notificationPreferenceSaved = false
             }
             try {
-                riderRequest { notificationsRepository.inbox(includeArchivedNotifications) }
-                    .onSuccess { latest ->
-                        notifications = latest
-                        notificationsOffline = false
-                        notificationsAccessDenied = false
-                    }
-                    .onFailure(::notificationReadFailed)
+                riderRequest { reloadNotificationInbox() }.onFailure(::notificationReadFailed)
                 if (refreshPreference) {
                     riderRequest { notificationsRepository.effectivePreference(RiderNotificationPreferenceEventType.RIDER_MISSION_OFFERED) }
                         .onSuccess { preference ->
@@ -705,7 +707,9 @@ fun SequoRiderShell(
     }
 
     fun updateNotifications(action: suspend () -> Unit) {
-        if (notificationsAccessDenied || notificationsOffline || notificationsLoading || notificationWriteInProgress) return
+        if (notificationsAccessDenied || notificationsOffline || notificationsLoading ||
+            notificationWriteInProgress || networkAvailable == false
+        ) return
         notificationWriteInProgress = true
         notificationRefreshJob?.cancel()
         workspaceScope.launch {
@@ -726,6 +730,14 @@ fun SequoRiderShell(
         updateNotifications { replaceNotification(action(notification.id)) }
     }
 
+    fun markAllNotificationsRead() {
+        if (!notifications.inboxMayHaveUnreadNotifications()) return
+        updateNotifications {
+            notificationsRepository.markAllRead()
+            reloadNotificationInbox()
+        }
+    }
+
     fun saveNotificationPreference(preference: RiderNotificationPreference) {
         if (!notificationPreferenceLoaded) return
         updateNotifications {
@@ -737,12 +749,15 @@ fun SequoRiderShell(
     fun openNotificationMission(notification: RiderNotification) {
         val target = notification.missionTarget ?: return
         if (notifications.none { it.id == notification.id } || notificationsAccessDenied ||
-            notificationsOffline || notificationsLoading || missionActionInProgressId != null
+            notificationsOffline || notificationsLoading || notificationWriteInProgress || networkAvailable == false ||
+            missionActionInProgressId != null
         ) return
         val offerAttempt = target.offerAttempt
         if (notification.unread) handleNotificationAction(notification, notificationsRepository::markRead)
+        inboxOpen = false
         selectedOffer = null
         missionActionError = null
+        coursesTab = CoursesTab.InProgress
         currentSection = RiderSection.Missions
         offerOrigin = RiderSection.Missions
         workspaceScope.launch {
@@ -1278,7 +1293,7 @@ fun SequoRiderShell(
         val showBottomBar = !showOfferLayout && !focusedHomeDelivery
         fun openSection(section: RiderSection) {
             selectedOffer = null
-            openInboxRequest = 0
+            inboxOpen = false
             if (section != RiderSection.ActiveRoute) deliveryProof = null
             if (section != RiderSection.Payout) withdrawalOpen = false
             currentSection = section
@@ -1288,10 +1303,8 @@ fun SequoRiderShell(
             openSection(RiderSection.History)
         }
         fun openNotifications() {
-            selectedOffer = null
-            openInboxRequest++
-            currentSection = RiderSection.Account
-            refreshNotifications(refreshPreference = !notificationPreferenceLoaded)
+            inboxOpen = true
+            refreshNotifications(refreshPreference = false)
         }
         fun openOffer(mission: RiderMission) {
             missionActionError = null
@@ -1320,6 +1333,34 @@ fun SequoRiderShell(
                 coursesTab = CoursesTab.InProgress
                 openSection(RiderSection.Missions)
             }
+        }
+
+        if (inboxOpen) {
+            val closeInbox = { inboxOpen = false }
+            RiderBackHandler(enabled = true, onBack = closeInbox)
+            RiderNotificationsScreen(
+                notifications = notifications,
+                includeArchived = includeArchivedNotifications,
+                isLoading = notificationsLoading,
+                isOffline = notificationsOffline || networkAvailable == false,
+                isDisconnected = networkAvailable == false,
+                accessDenied = notificationsAccessDenied,
+                actionInProgress = notificationWriteInProgress || missionActionInProgressId != null,
+                actionFailed = notificationActionFailed,
+                onBack = closeInbox,
+                onMarkAllRead = ::markAllNotificationsRead,
+                onRefresh = { refreshNotifications(refreshPreference = false) },
+                onToggleArchived = { include ->
+                    includeArchivedNotifications = include
+                    refreshNotifications(refreshPreference = false)
+                },
+                onMarkRead = { notification -> handleNotificationAction(notification, notificationsRepository::markRead) },
+                onArchive = { notification -> handleNotificationAction(notification, notificationsRepository::archive) },
+                onUnarchive = { notification -> handleNotificationAction(notification, notificationsRepository::unarchive) },
+                onOpenMission = ::openNotificationMission,
+                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+            return@CompositionLocalProvider
         }
 
         if (viewingWithdrawal) {
@@ -1809,7 +1850,6 @@ fun SequoRiderShell(
                             onEarnings = { openSection(RiderSection.Payout) },
                             language = language,
                             onLanguageChange = ::changeLanguage,
-                            notifications = notifications,
                             notificationPreference = notificationPreference,
                             notificationsLoading = notificationsLoading,
                             notificationsOffline = notificationsOffline,
@@ -1818,24 +1858,9 @@ fun SequoRiderShell(
                             notificationPreferenceSaved = notificationPreferenceSaved,
                             notificationPreferenceLoaded = notificationPreferenceLoaded,
                             notificationWriteInProgress = notificationWriteInProgress,
-                            includeArchivedNotifications = includeArchivedNotifications,
-                            onIncludeArchivedNotificationsChange = {
-                                includeArchivedNotifications = it
-                                refreshNotifications(refreshPreference = false)
-                            },
+                            onOpenInbox = ::openNotifications,
                             onNotificationsRefresh = { refreshNotifications() },
-                            onNotificationRead = { notification ->
-                                handleNotificationAction(notification, notificationsRepository::markRead)
-                            },
-                            onNotificationArchive = { notification ->
-                                handleNotificationAction(notification, notificationsRepository::archive)
-                            },
-                            onNotificationUnarchive = { notification ->
-                                handleNotificationAction(notification, notificationsRepository::unarchive)
-                            },
-                            onNotificationMission = ::openNotificationMission,
                             onNotificationPreferenceChange = ::saveNotificationPreference,
-                            openInboxRequest = openInboxRequest,
                             exitLabel = if (useLocalDemo) RiderText.ExitDemo else RiderText.SignOut,
                             onExitAccount = ::exitAccount,
                             exitEnabled = useLocalDemo || !authLoading,
