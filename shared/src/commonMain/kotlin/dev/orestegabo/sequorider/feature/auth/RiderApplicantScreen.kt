@@ -4,9 +4,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -34,6 +36,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -41,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.design.SequoActionButton
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.design.SequoOutlineButton
 import dev.orestegabo.sequo.design.SequoPanel
@@ -52,8 +56,11 @@ import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
-import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
+import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.painterResource
+import sequorider.shared.generated.resources.Res
+import sequorider.shared.generated.resources.rider_application_unavailable
 
 internal enum class RiderApplicantStage { NEW, PENDING, APPROVED, REJECTED, ALREADY_PROVISIONED }
 
@@ -99,10 +106,11 @@ internal fun RiderApplicantScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val busy = isRefreshing || isSubmitting
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize().background(colors.background).safeContentPadding().imePadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val viewportHeight = maxHeight
         key(accountKey) {
             val scroll = rememberScrollState()
             val scope = rememberCoroutineScope()
@@ -110,44 +118,58 @@ internal fun RiderApplicantScreen(
             val stage = status?.stage
             LaunchedEffect(stage) { scroll.scrollTo(0) }
 
+            val statusUnavailable = status == null && errorMessage != null
             Column(
                 modifier = Modifier.widthIn(max = 510.dp).fillMaxWidth().verticalScroll(scroll)
+                    .heightIn(min = if (statusUnavailable) viewportHeight else 0.dp)
                     .padding(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
-                verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
+                verticalArrangement = if (statusUnavailable) Arrangement.SpaceBetween
+                    else Arrangement.spacedBy(SequoDesign.SectionGap),
             ) {
-                ApplicantBrand(onLanguageChange)
-                when {
-                    status == null -> ApplicantStatusUnavailable(isRefreshing, errorMessage, onRefresh)
-                    stage == RiderApplicantStage.NEW && !status.contactAvailable ->
-                        ApplicantContactRequired(busy, errorMessage, onRefresh)
-                    stage == RiderApplicantStage.NEW -> {
-                        RiderApplicantForm(
-                            initialName = initialName,
-                            accountContacts = accountContacts,
-                            busy = busy,
-                            isSubmitting = isSubmitting,
+                Column(verticalArrangement = Arrangement.spacedBy(if (statusUnavailable) 32.dp else SequoDesign.SectionGap)) {
+                    ApplicantBrand(onLanguageChange)
+                    when {
+                        status == null && errorMessage != null -> ApplicantStatusUnavailable(
+                            isRefreshing = isRefreshing,
                             errorMessage = errorMessage,
-                            onSubmit = onSubmit,
-                            onStepChanged = { scope.launch { scroll.scrollTo(0) } },
+                            onRefresh = onRefresh,
+                            onSupport = { supportOpen = true },
                         )
-                        if (errorMessage != null && !isSubmitting) {
-                            ApplicantRefresh(isRefreshing, checkAccess = false, onRefresh)
+                        status == null -> ApplicantStatusChecking()
+                        stage == RiderApplicantStage.NEW && !status.contactAvailable ->
+                            ApplicantContactRequired(busy, errorMessage, onRefresh)
+                        stage == RiderApplicantStage.NEW -> {
+                            RiderApplicantForm(
+                                initialName = initialName,
+                                accountContacts = accountContacts,
+                                busy = busy,
+                                isSubmitting = isSubmitting,
+                                errorMessage = errorMessage,
+                                onSubmit = onSubmit,
+                                onStepChanged = { scope.launch { scroll.scrollTo(0) } },
+                            )
+                            if (errorMessage != null && !isSubmitting) {
+                                ApplicantRefresh(isRefreshing, checkAccess = false, onRefresh)
+                            }
                         }
+                        else -> RiderApplicantStatusCard(
+                            status = status,
+                            isRefreshing = isRefreshing,
+                            busy = busy,
+                            errorMessage = errorMessage,
+                            sendingRequestId = sendingRequestId,
+                            replyFailure = replyFailure,
+                            onReply = onReply,
+                            onRefresh = onRefresh,
+                            onOpenWorkspace = onOpenWorkspace,
+                        )
                     }
-                    else -> RiderApplicantStatusCard(
-                        status = status,
-                        isRefreshing = isRefreshing,
-                        busy = busy,
-                        errorMessage = errorMessage,
-                        sendingRequestId = sendingRequestId,
-                        replyFailure = replyFailure,
-                        onReply = onReply,
-                        onRefresh = onRefresh,
-                        onOpenWorkspace = onOpenWorkspace,
-                    )
                 }
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (stage == RiderApplicantStage.REJECTED || errorMessage != null || replyFailure != null) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = if (statusUnavailable) 24.dp else 0.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (!statusUnavailable && (stage == RiderApplicantStage.REJECTED || errorMessage != null || replyFailure != null)) {
                         TextButton(onClick = { supportOpen = true }) { Text(appText(RiderText.Support)) }
                     }
                     TextButton(
@@ -155,7 +177,10 @@ internal fun RiderApplicantScreen(
                         enabled = !isSubmitting,
                         colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
                     ) {
-                        Text(appText(RiderText.SignOut))
+                        if (statusUnavailable) {
+                            Icon(RiderSettingsIcons.Exit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Text(appText(RiderText.SignOut), Modifier.padding(start = if (statusUnavailable) 8.dp else 0.dp))
                     }
                 }
             }
@@ -185,8 +210,7 @@ private fun ApplicantBrand(onLanguageChange: (AppLanguage) -> Unit) {
 }
 
 @Composable
-private fun ApplicantStatusUnavailable(isRefreshing: Boolean, errorMessage: String?, onRefresh: () -> Unit) {
-    val checking = isRefreshing || errorMessage == null
+private fun ApplicantStatusChecking() {
     val colors = MaterialTheme.colorScheme
     ApplicantPanel(
         alignment = Alignment.CenterHorizontally,
@@ -196,27 +220,75 @@ private fun ApplicantStatusUnavailable(isRefreshing: Boolean, errorMessage: Stri
             Modifier.size(56.dp).background(colors.surfaceContainerHigh, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (checking) {
-                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(RiderMissionIcons.AlertCircle, contentDescription = null, tint = colors.onSurfaceVariant)
-            }
+            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
         }
         ApplicantTitle(
-            if (checking) applicantText("Checking your application", "Vérification de votre candidature")
-            else applicantText("Application status unavailable", "Statut de la candidature indisponible"),
+            applicantText("Checking your application", "Vérification de votre candidature"),
             textAlign = TextAlign.Center,
         )
         Text(
-            if (checking) applicantText("We’re checking whether you already have an application.", "Nous vérifions si vous avez déjà une candidature.")
-            else errorMessage.orEmpty(),
+            applicantText("We’re checking whether you already have an application.", "Nous vérifions si vous avez déjà une candidature."),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = colors.onSurfaceVariant,
         )
-        if (!checking) {
-            SequoOutlineButton(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
-                Text(applicantText("Try again", "Réessayer"))
+    }
+}
+
+@Composable
+private fun ApplicantStatusUnavailable(
+    isRefreshing: Boolean,
+    errorMessage: String,
+    onRefresh: () -> Unit,
+    onSupport: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    SequoPanel(Modifier.shadow(4.dp, SequoDesign.CardShape, spotColor = colors.onSurface.copy(alpha = 0.18f))) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Image(
+                painterResource(Res.drawable.rider_application_unavailable),
+                contentDescription = null,
+                modifier = Modifier.widthIn(max = 158.dp).fillMaxWidth().aspectRatio(1f),
+            )
+            Column(
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ApplicantTitle(
+                    applicantText("Application status unavailable", "Statut de la candidature indisponible"),
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    errorMessage,
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SequoActionButton(onClick = onRefresh, enabled = !isRefreshing, modifier = Modifier.fillMaxWidth()) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(Modifier.size(18.dp), color = colors.onSurfaceVariant, strokeWidth = 2.dp)
+                    } else {
+                        Icon(RiderSettingsIcons.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        if (isRefreshing) applicantText("Checking…", "Vérification…") else applicantText("Try again", "Réessayer"),
+                        Modifier.padding(start = 8.dp),
+                    )
+                }
+                SequoOutlineButton(onClick = onSupport, modifier = Modifier.fillMaxWidth()) {
+                    Icon(RiderSettingsIcons.Support, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(applicantText("Contact support", "Contacter l’assistance"), Modifier.padding(start = 8.dp))
+                }
             }
         }
     }

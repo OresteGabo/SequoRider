@@ -341,12 +341,13 @@ fun SequoRiderShell(
     fun refreshApplication(openWorkspace: Boolean = false) {
         if (applicantUser == null || applicantRefreshing || applicantSubmitting) return
         applicantRefreshing = true
-        applicantError = null
+        if (applicantProgress != null) applicantError = null
         workspaceScope.launch {
             try {
                 riderRequest {
                     val status = applicationApi.status()
                     applicantProgress = status.toProgress()
+                    applicantError = null
                     applicantReplyFailure = null
                     if (openWorkspace && status.canAccessRiderWorkspace) {
                         val user = authRepository.restoreSavedSession()
