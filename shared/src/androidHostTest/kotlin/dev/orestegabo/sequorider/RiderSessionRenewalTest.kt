@@ -63,7 +63,7 @@ class RiderSessionRenewalTest {
                 assertEquals("Bearer google-access", request.headers[HttpHeaders.Authorization])
                 if (request.method == HttpMethod.Post) {
                     assertEquals(
-                        Json.parseToJsonElement("""{"displayName":"Test Rider","city":"Lomé","neighborhood":"Tokoin","vehicleType":"Moto","acknowledged":true}"""),
+                        Json.parseToJsonElement("""{"displayName":"Test Rider","vehicleType":"Moto","acknowledged":true}"""),
                         Json.parseToJsonElement((request.body as TextContent).text),
                     )
                     submitted = true
@@ -74,7 +74,7 @@ class RiderSessionRenewalTest {
             }.use { client ->
                 val api = RiderApplicationApi(BaseUrl, client)
                 assertEquals("NEW", api.status().state)
-                val response = api.submit(RiderApplicationRequest("Test Rider", "Lomé", "Tokoin", "Moto", true))
+                val response = api.submit(RiderApplicationRequest("Test Rider", "Moto", true))
                 assertEquals("PENDING", response.state)
                 assertFalse(response.canAccessRiderWorkspace)
                 assertEquals("PENDING", api.status().state)

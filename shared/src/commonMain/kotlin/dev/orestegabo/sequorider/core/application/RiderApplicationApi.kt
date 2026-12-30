@@ -82,11 +82,8 @@ internal class RiderApplicationApi(
 @Serializable
 internal data class RiderApplicationRequest(
     val displayName: String,
-    val city: String,
-    val neighborhood: String,
     val vehicleType: String,
     val acknowledged: Boolean,
-    val landmark: String? = null,
 )
 
 @Serializable

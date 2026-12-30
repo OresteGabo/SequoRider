@@ -445,9 +445,6 @@ fun SequoRiderShell(
             try {
                 val request = RiderApplicationRequest(
                     displayName = draft.displayName.trim(),
-                    city = draft.city.trim(),
-                    neighborhood = draft.neighborhood.trim(),
-                    landmark = draft.landmark?.trim()?.takeIf(String::isNotBlank),
                     vehicleType = draft.vehicleType.name,
                     acknowledged = draft.acknowledged,
                 )

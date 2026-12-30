@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -32,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +58,6 @@ import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
-import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import sequorider.shared.generated.resources.Res
 import sequorider.shared.generated.resources.rider_application_unavailable
@@ -82,9 +81,6 @@ internal data class RiderApplicantProgress(
 
 internal data class RiderApplicantDraft(
     val displayName: String,
-    val city: String,
-    val neighborhood: String,
-    val landmark: String?,
     val vehicleType: RiderApplicantVehicle,
     val acknowledged: Boolean,
 )
@@ -113,28 +109,33 @@ internal fun RiderApplicantScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val busy = isRefreshing || isSubmitting
-    BoxWithConstraints(
-        modifier = modifier.fillMaxSize().background(colors.background).safeContentPadding().imePadding(),
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        val viewportHeight = maxHeight
-        key(accountKey) {
-            val scroll = rememberScrollState()
-            val scope = rememberCoroutineScope()
-            var supportOpen by remember { mutableStateOf(false) }
-            var deferredVerificationId by remember { mutableStateOf<String?>(null) }
-            var choosingOffice by remember { mutableStateOf(false) }
-            var deferredVisitReference by remember { mutableStateOf<String?>(null) }
-            val stage = status?.stage
-            val visit = status?.inPersonVisit?.takeIf { stage == RiderApplicantStage.PENDING }
-            LaunchedEffect(visit?.reference) {
-                if (visit != null) choosingOffice = false
-            }
-            LaunchedEffect(stage) { scroll.scrollTo(0) }
-            val verification = status?.reviewRequests?.firstOrNull {
-                it.requiredPhotoKinds.isNotEmpty() && it.respondedAt == null
-            }?.takeIf { stage == RiderApplicantStage.PENDING }
-            if ((choosingOffice && verification != null) || (visit != null && visit.reference != deferredVisitReference)) {
+    val showApplicantForm = status?.let { it.stage == RiderApplicantStage.NEW && it.contactAvailable } == true
+    key(accountKey) {
+        val scroll = rememberScrollState()
+        var supportOpen by remember { mutableStateOf(false) }
+        var deferredVerificationId by remember { mutableStateOf<String?>(null) }
+        var choosingOffice by remember { mutableStateOf(false) }
+        var deferredVisitReference by remember { mutableStateOf<String?>(null) }
+        val stage = status?.stage
+        val visit = status?.inPersonVisit?.takeIf { stage == RiderApplicantStage.PENDING }
+        LaunchedEffect(visit?.reference) {
+            if (visit != null) choosingOffice = false
+        }
+        LaunchedEffect(stage) { scroll.scrollTo(0) }
+        val verification = status?.reviewRequests?.firstOrNull {
+            it.requiredPhotoKinds.isNotEmpty() && it.respondedAt == null
+        }?.takeIf { stage == RiderApplicantStage.PENDING }
+        val showOfficeStep = (choosingOffice && verification != null) || (visit != null && visit.reference != deferredVisitReference)
+        val photoStep = verification?.takeIf { visit == null && !choosingOffice && it.id != deferredVerificationId }
+        val screenInsets = if (showApplicantForm) {
+            Modifier.safeDrawingPadding()
+        } else Modifier.safeContentPadding()
+        BoxWithConstraints(
+            modifier = modifier.fillMaxSize().background(colors.background).then(screenInsets).imePadding(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            val viewportHeight = maxHeight
+            if (showOfficeStep) {
                 RiderInPersonVerificationScreen(
                     sites = status?.verificationSites.orEmpty(),
                     visit = visit,
@@ -159,15 +160,15 @@ internal fun RiderApplicantScreen(
                     onRefresh = onRefresh,
                     modifier = Modifier.widthIn(max = 510.dp).fillMaxSize(),
                 )
-            } else if (visit == null && verification != null && verification.id != deferredVerificationId) {
-                key(verification.id, verification.requiredPhotoKinds) {
+            } else if (photoStep != null) {
+                key(photoStep.id, photoStep.requiredPhotoKinds) {
                     RiderVerificationScreen(
-                        request = verification,
+                        request = photoStep,
                         vehicleType = status.vehicleType,
                         busy = busy,
-                        isSending = sendingRequestId == verification.id,
-                        problem = replyFailure?.takeIf { it.first == verification.id }?.second,
-                        onBack = { deferredVerificationId = verification.id },
+                        isSending = sendingRequestId == photoStep.id,
+                        problem = replyFailure?.takeIf { it.first == photoStep.id }?.second,
+                        onBack = { deferredVerificationId = photoStep.id },
                         onReply = onReply,
                         onChooseOffice = status.verificationSites.takeIf { it.isNotEmpty() }?.let {
                             {
@@ -178,6 +179,21 @@ internal fun RiderApplicantScreen(
                         modifier = Modifier.widthIn(max = 510.dp).fillMaxSize(),
                     )
                 }
+            } else if (showApplicantForm) {
+                RiderApplicantForm(
+                    initialName = initialName,
+                    accountContacts = accountContacts,
+                    busy = busy,
+                    isSubmitting = isSubmitting,
+                    isRefreshing = isRefreshing,
+                    errorMessage = errorMessage,
+                    onSubmit = onSubmit,
+                    onRefresh = onRefresh,
+                    onSupport = { supportOpen = true },
+                    onSignOut = onSignOut,
+                    onLanguageChange = onLanguageChange,
+                    modifier = Modifier.widthIn(max = 510.dp),
+                )
             } else {
                 val statusUnavailable = status == null && errorMessage != null
                 Column(
@@ -197,22 +213,8 @@ internal fun RiderApplicantScreen(
                                 onSupport = { supportOpen = true },
                             )
                             status == null -> ApplicantStatusChecking()
-                            stage == RiderApplicantStage.NEW && !status.contactAvailable ->
+                            stage == RiderApplicantStage.NEW ->
                                 ApplicantContactRequired(busy, errorMessage, onRefresh)
-                            stage == RiderApplicantStage.NEW -> {
-                                RiderApplicantForm(
-                                    initialName = initialName,
-                                    accountContacts = accountContacts,
-                                    busy = busy,
-                                    isSubmitting = isSubmitting,
-                                    errorMessage = errorMessage,
-                                    onSubmit = onSubmit,
-                                    onStepChanged = { scope.launch { scroll.scrollTo(0) } },
-                                )
-                                if (errorMessage != null && !isSubmitting) {
-                                    ApplicantRefresh(isRefreshing, checkAccess = false, onRefresh)
-                                }
-                            }
                             else -> RiderApplicantStatusCard(
                                 status = status,
                                 isRefreshing = isRefreshing,
@@ -249,15 +251,14 @@ internal fun RiderApplicantScreen(
                         }
                     }
                 }
-
-                if (supportOpen) RiderSupportDialog(onClose = { supportOpen = false })
             }
+            if (supportOpen) RiderSupportDialog(onClose = { supportOpen = false })
         }
     }
 }
 
 @Composable
-private fun ApplicantBrand(onLanguageChange: (AppLanguage) -> Unit) {
+internal fun ApplicantBrand(onLanguageChange: (AppLanguage) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -447,5 +448,5 @@ internal fun RiderApplicantVehicle.label(): String = when (this) {
     RiderApplicantVehicle.Moto -> applicantText("Motorcycle", "Moto")
     RiderApplicantVehicle.Bicycle -> applicantText("Bicycle", "Vélo")
     RiderApplicantVehicle.Car -> applicantText("Car", "Voiture")
-    RiderApplicantVehicle.Van -> applicantText("Van", "Utilitaire")
+    RiderApplicantVehicle.Van -> applicantText("Van", "Camionnette")
 }
