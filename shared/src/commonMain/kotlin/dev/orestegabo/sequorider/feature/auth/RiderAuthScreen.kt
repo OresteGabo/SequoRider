@@ -288,7 +288,7 @@ private fun RiderAuthLegalLinks(language: AppLanguage, modifier: Modifier = Modi
 }
 
 @Composable
-private fun RiderLanguageSwitch(language: AppLanguage, onLanguageChange: (AppLanguage) -> Unit) {
+internal fun RiderLanguageSwitch(language: AppLanguage, onLanguageChange: (AppLanguage) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val groupLabel = appText(RiderText.Language)
     Surface(

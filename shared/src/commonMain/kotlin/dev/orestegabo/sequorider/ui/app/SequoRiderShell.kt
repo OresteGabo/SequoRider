@@ -344,7 +344,7 @@ fun SequoRiderShell(
         workspaceScope.launch {
             try {
                 riderRequest { showApplication(applicationApi.status()) }
-                    .onFailure { applicantError = RiderText.ApplicantLoadFailed }
+                    .onFailure { applicantError = applicantStatusError(it) }
             } finally {
                 applicantRefreshing = false
             }
@@ -378,8 +378,8 @@ fun SequoRiderShell(
                     } else {
                         // Read the saved application when the POST may have committed before its response was lost.
                         val observed = riderRequest { applicationApi.status() }.getOrNull()
-                        if (observed != null && observed.state != RiderApplicantStage.NEW.name) {
-                            riderRequest { showApplication(observed) }.onFailure { applicantError = RiderText.ApplicantLoadFailed }
+                        if (observed != null && (observed.state != RiderApplicantStage.NEW.name || !observed.contactAvailable)) {
+                            riderRequest { showApplication(observed) }.onFailure { applicantError = applicantStatusError(it) }
                         } else {
                             applicantError = RiderText.ApplicantSubmitUnconfirmed
                         }
@@ -1170,6 +1170,7 @@ fun SequoRiderShell(
             RiderApplicantScreen(
                 accountKey = applicantUser.id,
                 initialName = applicantUser.backendDisplayName ?: applicantUser.name,
+                accountContacts = listOfNotNull(applicantUser.email, applicantUser.phoneNumber).filter(String::isNotBlank),
                 status = applicantProgress,
                 isRefreshing = applicantRefreshing,
                 isSubmitting = applicantSubmitting,
@@ -1532,6 +1533,12 @@ fun SequoRiderShell(
             }
         }
     }
+}
+
+private fun applicantStatusError(error: Throwable): RiderText = when ((error as? SequoApiException)?.statusCode ?: 0) {
+    401, 403 -> RiderText.ApplicantSignInAgain
+    404, 405, in 500..599 -> RiderText.ApplicantServiceUnavailable
+    else -> RiderText.ApplicantLoadFailed
 }
 
 private fun RiderApplicationResponse.toProgress(): RiderApplicantProgress =
