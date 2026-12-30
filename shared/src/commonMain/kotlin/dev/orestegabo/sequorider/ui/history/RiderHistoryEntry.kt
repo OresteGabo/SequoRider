@@ -1,5 +1,6 @@
 package dev.orestegabo.sequorider.ui.history
 
+import dev.orestegabo.sequorider.core.missions.matchesRouteScope
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
@@ -33,6 +34,33 @@ internal data class RiderHistoryEntry(
     val relayName: String?,
     val packageCount: Int?,
 )
+
+internal sealed interface RiderHistoryDetailsState {
+    data object Loading : RiderHistoryDetailsState
+    data object Unavailable : RiderHistoryDetailsState
+    data object Denied : RiderHistoryDetailsState
+    data class Ready(
+        val trip: RiderHistoryEntry,
+        val pickupAt: Instant?,
+        val tripDurationMinutes: Long?,
+        val proofRecorded: Boolean? = null,
+    ) : RiderHistoryDetailsState
+}
+
+internal fun RiderMission.historyDetailsFor(summary: RiderMission): RiderHistoryDetailsState.Ready? {
+    if (!matchesRouteScope(summary)) return null
+    val trip = historyEntry() ?: return null
+    val pickup = parseRiderHistoryInstant(pickupAt)
+    val handoff = when (trip.outcome) {
+        RiderHistoryOutcome.HomeDelivery -> parseRiderHistoryInstant(deliveredAt)
+        RiderHistoryOutcome.RelayHandoff -> parseRiderHistoryInstant(relayDepositedAt)
+        else -> null
+    }
+    val minutes = if (pickup != null && handoff != null && handoff > pickup) {
+        (handoff - pickup).inWholeMinutes.takeIf { it > 0 }
+    } else null
+    return RiderHistoryDetailsState.Ready(trip, pickup, minutes, proofRecorded = true.takeIf { handoff != null })
+}
 
 internal fun List<RiderMission>.historyEntries(): List<RiderHistoryEntry> =
     mapNotNull(RiderMission::historyEntry).sortedByDescending { it.time }.distinctBy { it.id }

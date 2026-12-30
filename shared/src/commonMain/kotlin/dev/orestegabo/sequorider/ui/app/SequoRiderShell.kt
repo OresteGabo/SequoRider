@@ -1443,6 +1443,9 @@ fun SequoRiderShell(
             !missionsAccessDenied && !missionsOffline && networkAvailable != false
         val offersEnabled = workAvailability?.availableForOffers ?: (workAvailability?.canTakeNewWork == true)
         val confirmedPayoutSummary = payoutSummary.takeUnless { payoutLoading || payoutOffline || payoutAccessDenied }
+        val loadHistoryMission: suspend (String) -> RiderMission? = remember(missionRepository) {
+            { id -> missionRepository.getMission(id, includeRecipientDetails = false) }
+        }
         val courseHistory: @Composable () -> Unit = {
             HistoryScreen(
                 missions = missions,
@@ -1452,9 +1455,12 @@ fun SequoRiderShell(
                 accessDenied = missionsAccessDenied,
                 payoutHistory = payoutHistory,
                 payoutSummary = confirmedPayoutSummary,
+                payoutLoading = payoutLoading,
                 now = activityNow,
                 onRefresh = ::refreshEarningsAndTrips,
                 onRetry = ::refreshEarningsAndTrips,
+                loadMission = loadHistoryMission,
+                onSupport = { homeSupportOpen = true },
                 modifier = Modifier.fillMaxSize(),
             )
         }

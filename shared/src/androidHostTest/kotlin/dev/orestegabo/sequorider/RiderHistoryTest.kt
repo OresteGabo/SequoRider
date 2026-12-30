@@ -12,12 +12,14 @@ import dev.orestegabo.sequorider.model.RiderIncidentAction
 import dev.orestegabo.sequorider.model.RiderParcelHolder
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.ui.history.RiderHistoryOutcome
+import dev.orestegabo.sequorider.ui.history.historyDetailsFor
 import dev.orestegabo.sequorider.ui.history.historyEarningsByMission
 import dev.orestegabo.sequorider.ui.history.historyEntries
 import dev.orestegabo.sequorider.ui.history.lomeDay
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -70,6 +72,35 @@ class RiderHistoryTest {
         assertEquals(RiderText.HistoryCancelledAt, entries.last().timeLabel)
         assertEquals(listOf(assigned.id, issue.id, heldCancellation.id), missions.filter { it.isInProgress() }.map { it.id })
         assertTrue(relay.confirmsAcceptance(relay.id))
+    }
+
+    @Test
+    fun tripDetailsRequireTheSameAssignmentAndUseTheRidersActualHandoff() {
+        val summary = assigned.copy(id = "completed-leg", courierId = "assigned-courier")
+        val detail = summary.copy(
+            status = MissionStatus.RELEASED_BY_RELAY,
+            destinationType = MissionDestinationType.RELAY_POINT,
+            pickupName = "Recorded pickup shop",
+            pickupAt = "2026-12-10T09:10:00+02:00",
+            relayDepositedAt = "2026-12-10T07:30:00Z",
+            deliveredAt = "2026-12-10T13:00:00Z",
+            packageCount = 3,
+            problemMetadata = "Private proof metadata",
+        )
+        val scoped = assertNotNull(detail.historyDetailsFor(summary))
+        assertEquals("Recorded pickup shop", scoped.trip.pickupName)
+        assertEquals(3, scoped.trip.packageCount)
+        assertEquals(Instant.parse("2026-12-10T07:10:00Z"), scoped.pickupAt)
+        assertEquals(Instant.parse("2026-12-10T07:30:00Z"), scoped.trip.completedAt)
+        assertEquals(20L, scoped.tripDurationMinutes)
+        assertEquals(true, scoped.proofRecorded)
+        assertFalse(scoped.toString().contains("Private proof metadata"))
+        assertNull(detail.historyDetailsFor(summary.copy(id = "different-leg")))
+        assertNull(detail.historyDetailsFor(summary.copy(courierId = "different-courier")))
+        assertNull(detail.copy(status = MissionStatus.ACCEPTED_BY_COURIER).historyDetailsFor(summary))
+        val legacy = assertNotNull(detail.copy(relayDepositedAt = null).historyDetailsFor(summary))
+        assertNull(legacy.tripDurationMinutes)
+        assertNull(legacy.proofRecorded)
     }
 
     @Test

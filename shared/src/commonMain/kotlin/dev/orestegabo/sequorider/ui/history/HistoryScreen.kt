@@ -17,18 +17,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.design.SequoOutlineButton
 import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.core.missions.RiderMissionApiException
+import dev.orestegabo.sequorider.core.network.riderAccessDenied
+import dev.orestegabo.sequorider.core.network.riderRequest
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
@@ -90,18 +89,18 @@ fun HistoryScreen(
     accessDenied: Boolean = false,
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
+    loadMission: suspend (String) -> RiderMission?,
+    onSupport: () -> Unit,
     modifier: Modifier = Modifier,
     localMode: Boolean = false,
     payoutHistory: List<PayoutHistoryItem> = emptyList(),
     payoutSummary: PayoutSummary? = null,
+    payoutLoading: Boolean = false,
     now: Instant = Clock.System.now(),
 ) {
     var selectedFilter by remember { mutableStateOf(HistoryFilter.All) }
     var query by remember { mutableStateOf("") }
-    var selectedId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(accessDenied) {
-        if (accessDenied) selectedId = null
-    }
+    var selectedId by remember(loadMission) { mutableStateOf<String?>(null) }
     val entries = remember(missions, accessDenied) { if (accessDenied) emptyList() else missions.historyEntries() }
     val search = query.trim()
     val days = remember(entries, search, selectedFilter) {
@@ -131,8 +130,38 @@ fun HistoryScreen(
     }
     val refresh = if (readFailed) onRetry else onRefresh
 
-    entries.firstOrNull { it.id == selectedId }?.let { entry ->
-        HistoryDetailsSheet(entry, earningsByMission[entry.id]) { selectedId = null }
+    val selectedEntry = entries.firstOrNull { it.id == selectedId }
+    val selectedMission = selectedEntry?.let { entry -> missions.firstOrNull { it.id == entry.id } }
+    LaunchedEffect(selectedId, selectedMission?.id) {
+        if (selectedMission == null) selectedId = null
+    }
+    if (selectedEntry != null && selectedMission != null) {
+        var retry by remember(selectedMission.id, selectedMission.courierId) { mutableStateOf(0) }
+        var details by remember(loadMission, selectedMission.id, selectedMission.courierId, retry) {
+            mutableStateOf<RiderHistoryDetailsState>(RiderHistoryDetailsState.Loading)
+        }
+        LaunchedEffect(loadMission, selectedMission.id, selectedMission.courierId, retry) {
+            details = riderRequest { loadMission(selectedMission.id) }.fold(
+                onSuccess = { mission -> mission?.historyDetailsFor(selectedMission) ?: RiderHistoryDetailsState.Denied },
+                onFailure = { error ->
+                    if (riderAccessDenied(error) || (error as? RiderMissionApiException)?.statusCode == 404) {
+                        RiderHistoryDetailsState.Denied
+                    } else RiderHistoryDetailsState.Unavailable
+                },
+            )
+        }
+        HistoryDetailsSheet(
+            entry = selectedEntry,
+            details = details,
+            earnings = earningsByMission[selectedEntry.id].takeIf { details is RiderHistoryDetailsState.Ready },
+            earningsLoading = payoutLoading && !localMode,
+            onRetry = { retry++ },
+            onDismiss = { selectedId = null },
+            onSupport = {
+                selectedId = null
+                onSupport()
+            },
+        )
     }
 
     LazyColumn(
@@ -360,7 +389,7 @@ private fun HistoryMissionCard(entry: RiderHistoryEntry, recordedPay: Long?, onD
 }
 
 @Composable
-private fun HistoryServiceBadge(entry: RiderHistoryEntry) {
+internal fun HistoryServiceBadge(entry: RiderHistoryEntry) {
     val colors = MaterialTheme.colorScheme
     val unavailable = appText(RiderText.NotAvailableYet)
     val mode = missionModeText(entry.deliveryOptionId, entry.legacyService)
@@ -436,43 +465,7 @@ private fun RecordedCoursePay(amount: Long) {
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
-private fun HistoryDetailsSheet(entry: RiderHistoryEntry, recordedPay: Long?, onDismiss: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(
-                start = SequoDesign.ScreenGutter, end = SequoDesign.ScreenGutter, bottom = 24.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    entry.reference ?: appText(RiderText.HistoryReferenceUnavailable),
-                    Modifier.weight(1f).semantics { heading() },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(RiderSettingsIcons.Close, historyText("Close details", "Fermer les détails"))
-                }
-            }
-            HistoryOutcomeBadge(entry.outcome)
-            HistoryRoute(entry)
-            HistoryServiceBadge(entry)
-            recordedPay?.let { RecordedCoursePay(it) }
-            entry.packageCount?.let { Text("${appText(RiderText.PackageCount)} · $it", style = MaterialTheme.typography.bodyMedium) }
-            Text(
-                entry.time?.let { "${historyDateLabel(it.lomeDay())} · ${historyTimeLabel(entry)} (UTC)" }
-                    ?: appText(RiderText.HistoryTimeUnavailable),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HistoryOutcomeBadge(outcome: RiderHistoryOutcome) {
+internal fun HistoryOutcomeBadge(outcome: RiderHistoryOutcome) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
     val (container, content, icon) = when (outcome) {
@@ -521,10 +514,10 @@ internal fun historyDateLabel(date: String): String {
 }
 
 @Composable
-private fun historyText(english: String, french: String): String =
+internal fun historyText(english: String, french: String): String =
     if (LocalAppLanguage.current == AppLanguage.French) french else english
 
-private fun formatHistoryAmount(amount: Long): String {
+internal fun formatHistoryAmount(amount: Long): String {
     val text = amount.toString()
     val digits = text.removePrefix("-").reversed().chunked(3).joinToString(" ").reversed()
     return if (amount < 0) "−$digits" else digits
