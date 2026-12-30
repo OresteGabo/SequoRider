@@ -108,6 +108,7 @@ import dev.orestegabo.sequorider.model.DemoRiderData
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionServiceType
 import dev.orestegabo.sequorider.model.MissionStatus
+import dev.orestegabo.sequorider.model.ProofRequirement
 import dev.orestegabo.sequorider.model.PayoutHistoryItem
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderProblemDraft
@@ -141,6 +142,10 @@ import dev.orestegabo.sequorider.ui.navigation.riderBackDestination
 import dev.orestegabo.sequorider.ui.navigation.pilot.RiderOfflinePilotScreen
 import dev.orestegabo.sequorider.ui.payout.PayoutScreen
 import dev.orestegabo.sequorider.ui.route.ActiveRouteScreen
+import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofScreen
+import dev.orestegabo.sequorider.ui.route.RiderMissionStep
+import dev.orestegabo.sequorider.ui.route.RiderProblemDialog
+import dev.orestegabo.sequorider.ui.route.problemReasons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -272,6 +277,7 @@ fun SequoRiderShell(
     var pendingCancellation by remember(missionRepository) { mutableStateOf<MissionCancellationAttempt?>(null) }
     var trackedProblem by remember(missionRepository) { mutableStateOf<TrackedProblem?>(null) }
     var releasedAssignment by remember(missionRepository) { mutableStateOf<RiderReleasedAssignment?>(null) }
+    var deliveryProof by remember(missionRepository) { mutableStateOf<DeliveryProofVisit?>(null) }
     var detailRetry by remember(missionRepository) { mutableStateOf(0) }
     var detailReadNeedsRetry by remember(missionRepository) { mutableStateOf(false) }
     var payoutSummary by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<PayoutSummary?>(if (useLocalDemo) DemoRiderData.payoutSummary else null) }
@@ -1059,7 +1065,11 @@ fun SequoRiderShell(
         }
     }
 
-    fun updateMissionAction(mission: RiderMission, action: suspend () -> RiderMission) {
+    fun updateMissionAction(
+        mission: RiderMission,
+        onConfirmed: (RiderMission) -> Unit = {},
+        action: suspend () -> RiderMission,
+    ) {
         if (!canMutateRoute(mission)) return
         missionActionInProgressId = mission.id
         missionRefreshJob?.cancel()
@@ -1069,6 +1079,7 @@ fun SequoRiderShell(
                 missionActionStatus = null
                 riderRequest { action() }
                     .onSuccess { updated ->
+                        onConfirmed(updated)
                         missions = missions.replaceMission(updated)
                         selectActiveRoute(updated)
                         launch { reloadWorkAvailability() }
@@ -1265,6 +1276,7 @@ fun SequoRiderShell(
         fun openSection(section: RiderSection) {
             selectedOffer = null
             openInboxRequest = 0
+            if (section != RiderSection.ActiveRoute) deliveryProof = null
             currentSection = section
         }
         fun openHistory() {
@@ -1284,6 +1296,7 @@ fun SequoRiderShell(
             currentSection = RiderSection.Missions
         }
         fun openRoute(mission: RiderMission) {
+            deliveryProof = null
             missionActionError = null
             if (trackedProblem?.missionId != mission.id || releasedAssignment != null) trackedProblem = null
             releasedAssignment = null
@@ -1303,6 +1316,93 @@ fun SequoRiderShell(
                 coursesTab = CoursesTab.InProgress
                 openSection(RiderSection.Missions)
             }
+        }
+
+        val proofVisit = deliveryProof?.takeIf {
+            currentSection == RiderSection.ActiveRoute && it.missionId == selectedMissionId
+        }
+        if (proofVisit != null) {
+            val proofBusy = missionActionInProgressId == proofVisit.missionId
+            val proofDenied = missionsAccessDenied || detailDenied
+            val proofOffline = missionsOffline || networkAvailable == false
+            val scopedMission = detailMission?.takeIf { !proofDenied && !proofOffline && proofVisit.matches(it) }
+            val proofMission = scopedMission?.takeIf {
+                it.status == MissionStatus.PICKED_UP_FROM_SELLER && it.incident?.awaitingOperations != true
+            }
+            val confirmed = proofVisit.confirmed ||
+                (scopedMission?.status == MissionStatus.DELIVERED_TO_CUSTOMER && !scopedMission.deliveredAt.isNullOrBlank())
+            val proofError = when {
+                confirmed -> null
+                proofDenied -> RiderText.MissionReadDenied
+                missionActionError != null -> missionActionError
+                proofMission == null && !detailLoading && !proofOffline -> routeReadMessage ?: RiderText.DeliveryStepChanged
+                else -> null
+            }
+            val canSubmit = !confirmed && proofMission?.let(::canMutateRoute) == true
+            var proofProblemOpen by remember(proofVisit) { mutableStateOf(false) }
+
+            fun closeProof() {
+                if (proofBusy && !confirmed) return
+                deliveryProof = null
+                missionActionError = null
+                if (confirmed) {
+                    forgetActiveRoute(proofVisit.missionId)
+                    selectedMissionId = null
+                    coursesTab = CoursesTab.Completed
+                    openSection(RiderSection.Missions)
+                }
+            }
+
+            RiderBackHandler(enabled = true, onBack = ::closeProof)
+            HomeDeliveryProofScreen(
+                mission = proofMission,
+                actionInProgress = proofBusy,
+                isOffline = proofOffline && !proofDenied,
+                actionError = proofError,
+                isLoading = detailLoading && !proofDenied,
+                canSubmit = canSubmit,
+                confirmed = confirmed,
+                onBack = ::closeProof,
+                onDone = ::closeProof,
+                onProblem = { if (canSubmit) proofProblemOpen = true },
+                onRefresh = (::refreshDetail).takeUnless { proofBusy || confirmed || proofDenied },
+                onConfirm = { pin, note ->
+                    val mission = proofMission?.takeIf { canSubmit && canMutateRoute(it) }
+                    if (mission != null) {
+                        val needsPin = ProofRequirement.DELIVERY_PIN in mission.proofRequirements
+                        val validPin = pin.takeIf { needsPin && it.length == 6 && it.all { digit -> digit in '0'..'9' } }
+                        val proofNote = note.trim().takeIf(String::isNotBlank)
+                        when {
+                            needsPin && validPin == null -> missionActionError = RiderText.DeliveryPinRequired
+                            !needsPin && proofNote == null -> missionActionError = RiderText.RouteDeliveryProof
+                            validPin != null && proofNote?.contains(validPin) == true ->
+                                missionActionError = RiderText.DeliveryProofContainsPin
+                            else -> updateMissionAction(mission, onConfirmed = { updated ->
+                                if (deliveryProof == proofVisit && proofVisit.matches(updated) &&
+                                    updated.status == MissionStatus.DELIVERED_TO_CUSTOMER && !updated.deliveredAt.isNullOrBlank()
+                                ) deliveryProof = proofVisit.copy(confirmed = true)
+                            }) {
+                                missionRepository.completeCustomerDeliveryWithReadback(mission, validPin, proofNote)
+                            }
+                        }
+                    }
+                },
+                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+            if (proofProblemOpen && proofMission != null && canSubmit) {
+                RiderProblemDialog(
+                    title = RiderText.ReportDeliveryProblem,
+                    reasons = RiderMissionStep.HomeDelivery.problemReasons(),
+                    retryDraft = trackedProblem?.takeIf { it.missionId == proofMission.id }?.unconfirmedDraft,
+                    onDismiss = { proofProblemOpen = false },
+                    onSubmit = { draft ->
+                        proofProblemOpen = false
+                        deliveryProof = null
+                        reportFieldProblem(proofMission, draft)
+                    },
+                )
+            }
+            return@CompositionLocalProvider
         }
 
         val goBack: () -> Unit = { backDestination?.let(::openSection) }
@@ -1610,13 +1710,14 @@ fun SequoRiderShell(
                                     }
                                 }
                             },
-                            onConfirmDelivery = { mission, deliveryPin, deliveryNote ->
-                                updateMissionAction(mission) {
-                                    missionRepository.completeCustomerDeliveryWithReadback(
-                                        mission,
-                                        deliveryPin = deliveryPin.ifBlank { null },
-                                        note = deliveryNote.trim().ifBlank { null },
-                                    )
+                            onOpenDeliveryProof = { mission ->
+                                val courierId = mission.courierId?.takeIf(String::isNotBlank)
+                                if (courierId != null && canMutateRoute(mission) &&
+                                    mission.destinationType == MissionDestinationType.CUSTOMER_ADDRESS &&
+                                    mission.status == MissionStatus.PICKED_UP_FROM_SELLER
+                                ) {
+                                    missionActionError = null
+                                    deliveryProof = DeliveryProofVisit(mission.id, courierId, mission.pickupAt)
                                 }
                             },
                             onConfirmRelayDeposit = { mission, slotCode, proof ->
@@ -1730,6 +1831,18 @@ private fun RiderApplicantProgress.recordsReply(requestId: String): Boolean =
     reviewRequests.any { it.id == requestId && it.respondedAt != null }
 
 private const val MissionRefreshIntervalMillis = 20_000L
+
+private data class DeliveryProofVisit(
+    val missionId: String,
+    val courierId: String,
+    val pickupAt: String?,
+    val confirmed: Boolean = false,
+) {
+    fun matches(mission: RiderMission): Boolean =
+        missionId == mission.id && courierId == mission.courierId &&
+            (pickupAt == null || pickupAt == mission.pickupAt) &&
+            mission.destinationType == MissionDestinationType.CUSTOMER_ADDRESS
+}
 
 private data class OfferSelection(val missionId: String, val attempt: Long?)
 

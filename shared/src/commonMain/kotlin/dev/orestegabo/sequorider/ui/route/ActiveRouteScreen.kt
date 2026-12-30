@@ -15,13 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import dev.orestegabo.sequo.design.SequoActionButton as Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,8 +45,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -66,7 +60,6 @@ import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
-import dev.orestegabo.sequorider.model.ProofRequirement
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderProblemDraft
 import dev.orestegabo.sequorider.model.RiderReleasedAssignment
@@ -74,6 +67,7 @@ import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.model.formatCfa
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.model.payEstimateCfa
+import dev.orestegabo.sequorider.platform.RiderMapPin
 import dev.orestegabo.sequorider.platform.RiderPilotLocationStatus
 import dev.orestegabo.sequorider.platform.rememberRiderPilotLocation
 import dev.orestegabo.sequorider.ui.chrome.navigationIcon
@@ -96,7 +90,7 @@ fun ActiveRouteScreen(
     isLoading: Boolean = false,
     accessDenied: Boolean = false,
     onMarkPickupDone: (RiderMission, String, Int?) -> Unit,
-    onConfirmDelivery: (RiderMission, String, String) -> Unit,
+    onOpenDeliveryProof: (RiderMission) -> Unit,
     onConfirmRelayDeposit: (mission: RiderMission, slotCode: String, proof: String) -> Unit,
     onReportProblem: (RiderMission, RiderProblemDraft) -> Unit,
     onCancelMission: (RiderMission, String) -> Unit,
@@ -123,8 +117,8 @@ fun ActiveRouteScreen(
     }
     val assignmentAt = mission?.acceptedAt ?: mission?.assignedAt
     val navigationStop = mission?.navigationStop()?.takeUnless { accessDenied || isOffline }
-    val navigationScope = mission?.takeIf { navigationStop != null }?.let {
-        RouteNavigationScope(it.id, it.courierId, assignmentAt, it.status, it.destinationType)
+    val navigationScope = navigationStop?.directionsTarget()?.pin?.let { pin ->
+        RouteNavigationScope(mission.id, mission.courierId, assignmentAt, mission.status, mission.destinationType, pin)
     }
     val location = rememberRiderPilotLocation()
     var gpsScope by remember { mutableStateOf<RouteNavigationScope?>(null) }
@@ -141,9 +135,6 @@ fun ActiveRouteScreen(
     var custodyNote by remember(mission?.id, assignmentAt, step) { mutableStateOf("") }
     val expectedCount = mission?.expectedMerchantPickupCount()
     var receivedCountText by remember(mission?.id, mission?.acceptedAt, expectedCount) { mutableStateOf("") }
-    var deliveryPin by remember(mission?.id, assignmentAt, step, mission?.currentStop) { mutableStateOf("") }
-    var deliveryNote by remember(mission?.id, assignmentAt, step, mission?.currentStop) { mutableStateOf("") }
-    var homeHandoffOpen by remember(mission?.id, assignmentAt, step, mission?.currentStop) { mutableStateOf(false) }
     var relayProof by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
     var lockerSlot by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
     var problemDialogOpen by remember(mission?.id) { mutableStateOf(false) }
@@ -212,7 +203,6 @@ fun ActiveRouteScreen(
     val compactPickup = merchantPickupForm && detailsOpen
     val relayDeposit = step == RiderMissionStep.RelayDeposit
     val receivedCount = receivedCountText.toIntOrNull()
-    val requiresPin = ProofRequirement.DELIVERY_PIN in mission.proofRequirements
     val hasAssignedRelay = !mission.relayPointId.isNullOrBlank()
     val canEnterRelayProof = !actionsDisabled && hasAssignedRelay
     val primaryAction = when {
@@ -232,7 +222,7 @@ fun ActiveRouteScreen(
         step == RiderMissionStep.HomeDelivery -> RouteAction(
             label = RiderText.RouteArrivedAtDestination,
             enabled = !actionsDisabled,
-            onClick = { homeHandoffOpen = true },
+            onClick = { onOpenDeliveryProof(mission) },
         )
         step == RiderMissionStep.RelayDeposit -> RouteAction(
             label = RiderText.ConfirmDeposit,
@@ -247,28 +237,6 @@ fun ActiveRouteScreen(
     }
     val actionError = if (actionFailed || actionErrorText != null) actionErrorText ?: RiderText.MissionActionFailed else null
     val homeDelivery = step == RiderMissionStep.HomeDelivery
-    if (homeDelivery && homeHandoffOpen && !isOffline) {
-        HomeDeliveryHandoffDialog(
-            deliveryPin = deliveryPin,
-            onPinChange = { deliveryPin = it.filter { char -> char in '0'..'9' }.take(MaxDeliveryPinLength) },
-            deliveryNote = deliveryNote,
-            onNoteChange = { deliveryNote = sanitizePickupText(it, MaxPickupReasonLength) },
-            requiresPin = requiresPin,
-            canEdit = !actionsDisabled,
-            actionInProgress = actionInProgress,
-            actionError = actionError,
-            onDismiss = {
-                homeHandoffOpen = false
-                deliveryPin = ""
-                deliveryNote = ""
-            },
-            onConfirm = {
-                val enteredPin = deliveryPin
-                deliveryPin = ""
-                onConfirmDelivery(mission, enteredPin, deliveryNote)
-            },
-        )
-    }
     if (canReportProblem && problemDialogOpen && !actionsDisabled) {
         RiderProblemDialog(
             title = if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem,
@@ -319,17 +287,19 @@ fun ActiveRouteScreen(
         RouteDetails(mission = mission, step = step)
     }
 
-    val navigation: (@Composable (Dp) -> Unit)? = if (navigationStop != null && navigationScope != null) {
+    val navigation: (@Composable (Dp) -> Unit)? = if (navigationStop != null) {
         { height ->
-            val trackingThisStop = gpsScope == navigationScope
+            val trackingThisStop = navigationScope != null && gpsScope == navigationScope
             RiderMissionNavigation(
                 stop = navigationStop,
                 location = location.copy(
                     status = if (trackingThisStop) location.status else RiderPilotLocationStatus.Idle,
                     fix = location.fix.takeIf { trackingThisStop },
                     start = {
-                        gpsScope = navigationScope
-                        location.start()
+                        if (navigationScope != null) {
+                            gpsScope = navigationScope
+                            location.start()
+                        }
                     },
                     stop = {
                         gpsScope = null
@@ -568,6 +538,7 @@ private data class RouteNavigationScope(
     val assignmentAt: String?,
     val status: MissionStatus,
     val destination: MissionDestinationType,
+    val stopPin: RiderMapPin,
 )
 
 private data class RouteAction(val label: RiderText, val enabled: Boolean, val onClick: () -> Unit)
@@ -783,76 +754,6 @@ private fun HomeDeliveryOverview(mission: RiderMission) {
 }
 
 @Composable
-private fun HomeDeliveryHandoffDialog(
-    deliveryPin: String,
-    onPinChange: (String) -> Unit,
-    deliveryNote: String,
-    onNoteChange: (String) -> Unit,
-    requiresPin: Boolean,
-    canEdit: Boolean,
-    actionInProgress: Boolean,
-    actionError: RiderText?,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
-    val complete = if (requiresPin) deliveryPin.length == MaxDeliveryPinLength else deliveryNote.isNotBlank()
-    AlertDialog(
-        onDismissRequest = { if (!actionInProgress) onDismiss() },
-        title = { Text(appText(RiderText.ConfirmDelivery)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (actionError != null) RouteFeedback(actionError, isError = true)
-                if (actionInProgress) RouteFeedback(RiderText.MissionActionInProgress)
-                if (requiresPin) {
-                    Text(appText(RiderText.RouteHomeInstructions), style = MaterialTheme.typography.bodyMedium)
-                    DeliveryPinField(deliveryPin, enabled = canEdit, onChange = onPinChange)
-                }
-                OutlinedTextField(
-                    value = deliveryNote,
-                    onValueChange = onNoteChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = canEdit,
-                    label = {
-                        Text(appText(if (requiresPin) RiderText.RouteOptionalDeliveryProof else RiderText.RouteDeliveryProof))
-                    },
-                    maxLines = 3,
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = onConfirm, enabled = canEdit && complete) { Text(appText(RiderText.ConfirmDelivery)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !actionInProgress) { Text(appText(RiderText.Dismiss)) }
-        },
-    )
-}
-
-@Composable
-private fun DeliveryPinField(deliveryPin: String, enabled: Boolean, onChange: (String) -> Unit) {
-    val focusManager = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
-    OutlinedTextField(
-        value = deliveryPin,
-        onValueChange = onChange,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(appText(RiderText.DeliveryPin)) },
-        supportingText = { Text(appText(RiderText.DeliveryPinRequired)) },
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = {
-            focusManager.clearFocus()
-            keyboard?.hide()
-        }),
-        singleLine = true,
-    )
-}
-
-@Composable
 private fun RouteDetails(mission: RiderMission, step: RiderMissionStep) {
     Column(Modifier.fillMaxWidth().padding(vertical = SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         mission.orderReference?.takeIf(String::isNotBlank)?.let { RiderKeyValueRow(appText(RiderText.OrderId), it) }
@@ -888,5 +789,4 @@ private fun Char.isAllowedPickupTextChar(): Boolean =
 
 private const val MaxCustodyNoteLength = 120
 private const val MaxPickupReasonLength = 100
-private const val MaxDeliveryPinLength = 6
 private const val MaxLockerSlotLength = 32
