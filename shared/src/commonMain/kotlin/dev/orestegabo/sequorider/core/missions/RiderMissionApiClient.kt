@@ -19,6 +19,7 @@ import dev.orestegabo.sequorider.model.RiderProblemReport
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderOfferMapPoint
 import dev.orestegabo.sequorider.model.RiderOfferMapPreview
+import dev.orestegabo.sequorider.model.RiderOfferTiming
 import dev.orestegabo.sequorider.model.RiderStopLocation
 import dev.orestegabo.sequorider.model.RiderWorkAvailability
 import dev.orestegabo.sequorider.model.RiderWorkBlockReason
@@ -69,10 +70,15 @@ class RiderMissionApiClient(
             bearer()
         }.body<DeliveryMissionDto>().toModel(includeRecipientDetails = includeRecipientDetails)
 
-    suspend fun acceptMission(missionId: String): RiderMission =
+    suspend fun acceptMission(missionId: String, offerAttempt: Long? = null): RiderMission =
         httpClient.post(apiUrl("rider/missions/$missionId/accept")) {
             bearer()
             accept(ContentType.Application.Json)
+            if (offerAttempt != null) {
+                require(offerAttempt > 0)
+                contentType(ContentType.Application.Json)
+                setBody(AcceptOfferRequest(offerAttempt))
+            }
         }.body<DeliveryMissionDto>().toModel()
 
     suspend fun declineOffer(missionId: String, offerAttempt: Long) {
@@ -210,8 +216,8 @@ class NetworkRiderMissionRepository(
     override suspend fun getMission(missionId: String, includeRecipientDetails: Boolean): RiderMission =
         apiClient.getMission(missionId, includeRecipientDetails)
 
-    override suspend fun acceptMission(missionId: String): RiderMission =
-        apiClient.acceptMission(missionId)
+    override suspend fun acceptMission(missionId: String, offerAttempt: Long?): RiderMission =
+        apiClient.acceptMission(missionId, offerAttempt)
 
     override suspend fun declineOffer(missionId: String, offerAttempt: Long) =
         apiClient.declineOffer(missionId, offerAttempt)
@@ -323,6 +329,10 @@ private data class DeliveryMissionDto(
     val orderReference: String? = null,
     val merchantSubOrderReference: String? = null,
     val offerAttempt: Long? = null,
+    val offerOpenedAt: String? = null,
+    val offerExpiresAt: String? = null,
+    val offerServerTime: String? = null,
+    val offerFareCfa: Int? = null,
     val assignmentAttempt: Long? = null,
     val offerMap: OfferMapDto? = null,
 ) {
@@ -437,6 +447,12 @@ private data class DeliveryMissionDto(
             createdAt = createdAt,
             updatedAt = updatedAt,
             offerAttempt = offerAttempt?.takeIf { it > 0 && status == MissionStatus.OFFERED_TO_COURIER },
+            offerExpiresAt = offerExpiresAt.takeIf { status == MissionStatus.OFFERED_TO_COURIER },
+            // Keep list snapshots stable while polling. The detail response anchors the visible timer.
+            offerTiming = if (includeRecipientDetails && status == MissionStatus.OFFERED_TO_COURIER) {
+                RiderOfferTiming.fromServer(offerOpenedAt, offerExpiresAt, offerServerTime)
+            } else null,
+            offerFareCfa = offerFareCfa?.takeIf { it >= 0 && status == MissionStatus.OFFERED_TO_COURIER },
             assignmentAttempt = assignmentAttempt?.takeIf {
                 it >= 0 && status == MissionStatus.ACCEPTED_BY_COURIER && !courierId.isNullOrBlank() &&
                     pickupAt == null && relayDepositedAt == null && deliveredAt == null
@@ -475,6 +491,9 @@ private data class DeliveryMissionDto(
             -> emptyList()
         }
 }
+
+@Serializable
+private data class AcceptOfferRequest(val offerAttempt: Long)
 
 @Serializable
 private data class DeclineOfferRequest(val offerAttempt: Long)

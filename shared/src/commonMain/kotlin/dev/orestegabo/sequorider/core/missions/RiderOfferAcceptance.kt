@@ -11,8 +11,11 @@ internal sealed interface RiderOfferAcceptance {
     data object Unconfirmed : RiderOfferAcceptance
 }
 
-internal suspend fun RiderMissionRepository.acceptWithReadback(missionId: String): RiderOfferAcceptance {
-    val attempt = riderRequest { acceptMission(missionId) }
+internal suspend fun RiderMissionRepository.acceptWithReadback(
+    missionId: String,
+    offerAttempt: Long? = null,
+): RiderOfferAcceptance {
+    val attempt = riderRequest { acceptMission(missionId, offerAttempt) }
     attempt.getOrNull()?.takeIf { it.confirmsAcceptance(missionId) }?.let {
         return RiderOfferAcceptance.Assigned(it)
     }
@@ -31,7 +34,8 @@ internal suspend fun RiderMissionRepository.acceptWithReadback(missionId: String
         RiderOfferAcceptance.Assigned(mission)
     } else RiderOfferAcceptance.NotAssigned(
         rejection = attempt.exceptionOrNull(),
-        offerAvailable = mission != null && mission.id == missionId && mission.status == MissionStatus.OFFERED_TO_COURIER,
+        offerAvailable = mission != null && mission.id == missionId && mission.status == MissionStatus.OFFERED_TO_COURIER &&
+            (offerAttempt == null || mission.offerAttempt == offerAttempt),
     )
 }
 

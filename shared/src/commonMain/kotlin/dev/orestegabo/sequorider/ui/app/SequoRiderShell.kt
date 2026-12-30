@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -262,6 +263,8 @@ fun SequoRiderShell(
     var availabilityWriteFailed by remember(missionRepository) { mutableStateOf(false) }
     var availabilityRevision by remember(missionRepository) { mutableStateOf(0) }
     var offerOrigin by remember(missionRepository) { mutableStateOf(RiderSection.Missions) }
+    var lastPresentedOffer by remember(missionRepository) { mutableStateOf<OfferSelection?>(null) }
+    var expiredOffer by remember(missionRepository) { mutableStateOf<OfferSelection?>(null) }
     var historyOrigin by remember(missionRepository) { mutableStateOf(RiderSection.Home) }
     var zonesOpen by remember(missionRepository) { mutableStateOf(false) }
     var offlinePilotOpen by remember { mutableStateOf(false) }
@@ -821,8 +824,10 @@ fun SequoRiderShell(
                 missionActionError = if (missionsAccessDenied) RiderText.MissionReadDenied else RiderText.OfflineMissions
             } else if (offerAttempt != null) {
                 val selection = OfferSelection(target.missionId, offerAttempt)
-                if (missions.any { it.matchesOffer(selection) }) selectedOffer = selection
-                else missionActionError = RiderText.OfferUnavailable
+                if (missions.any { it.matchesOffer(selection) }) {
+                    lastPresentedOffer = selection
+                    selectedOffer = selection
+                } else missionActionError = RiderText.OfferUnavailable
             } else {
                 val route = missions.routeSummaryFor(target.missionId)
                 if (route == null) missionActionError = RiderText.RouteNoLongerAvailable
@@ -840,6 +845,10 @@ fun SequoRiderShell(
         if (missionActionInProgressId != null || missionsOffline || missionsLoading || !missionListConfirmed ||
             mission.status != MissionStatus.OFFERED_TO_COURIER
         ) return
+        if (mission.offerTiming?.countdown()?.secondsRemaining == 0L) {
+            expiredOffer = OfferSelection(mission.id, mission.offerAttempt)
+            return
+        }
         val attempt = OfferAcceptanceAttempt(mission.id, selectedOffer)
         missionActionInProgressId = mission.id
         pendingAcceptance = null
@@ -848,7 +857,7 @@ fun SequoRiderShell(
             try {
                 missionActionError = null
                 missionActionStatus = null
-                val outcome = missionRepository.acceptWithReadback(attempt.missionId)
+                val outcome = missionRepository.acceptWithReadback(attempt.missionId, mission.offerAttempt)
                 launch { reloadWorkAvailability() }
                 val latest = reloadMissionList()
                 val assigned = if (latest != null) {
@@ -862,10 +871,12 @@ fun SequoRiderShell(
                     openConfirmedAssignment(assigned, attempt)
                 } else {
                     val rejection = outcome as? RiderOfferAcceptance.NotAssigned
-                    val offerAvailable = latest?.any { it.id == mission.id && it.status == MissionStatus.OFFERED_TO_COURIER }
+                    val offerAvailable = latest?.any { it.matchesOffer(OfferSelection(mission.id, mission.offerAttempt)) }
                         ?: rejection?.offerAvailable
                     val reason = rejection?.rejection?.let(::missionActionText)?.takeUnless { it == RiderText.MissionActionFailed }
+                    if (reason == RiderText.OfferExpired) expiredOffer = OfferSelection(mission.id, mission.offerAttempt)
                     missionActionError = when {
+                        reason == RiderText.OfferExpired -> reason
                         offerAvailable == false -> RiderText.OfferUnavailable
                         reason != null -> reason
                         else -> RiderText.OfferAcceptanceUnconfirmed
@@ -885,6 +896,10 @@ fun SequoRiderShell(
         val selection = OfferSelection(mission.id, attempt)
         if (missionActionInProgressId != null || missionsOffline || missionsLoading || !missionListConfirmed || selectedOffer != selection ||
             missions.none { it.matchesOffer(selection) }) return
+        if (mission.offerTiming?.countdown()?.secondsRemaining == 0L) {
+            expiredOffer = selection
+            return
+        }
 
         missionActionInProgressId = mission.id
         missionRefreshJob?.cancel()
@@ -1082,6 +1097,7 @@ fun SequoRiderShell(
     val offerReadMessage = when {
         confirmedDecline != null -> RiderText.OfferDeclined
         missionsAccessDenied -> RiderText.MissionReadDenied
+        selectedOffer != null && selectedOffer == expiredOffer && currentOffer == null -> RiderText.OfferExpired
         missionsOffline -> RiderText.OfflineMissions
         (detailReadFailure as? RiderMissionApiException)?.statusCode in setOf(403, 404) -> RiderText.OfferUnavailable
         detailReadFailure != null -> RiderText.OfferLoadUnavailable
@@ -1349,6 +1365,7 @@ fun SequoRiderShell(
                 it.incident?.awaitingOperations != true
         } == true
         val showBottomBar = !showOfferLayout && !focusedHomeDelivery
+        val focusedOffer = showOfferLayout && currentOffer != null && !detailLoading && offerReadMessage == null
         fun openSection(section: RiderSection) {
             selectedOffer = null
             inboxOpen = false
@@ -1367,7 +1384,9 @@ fun SequoRiderShell(
         fun openOffer(mission: RiderMission) {
             missionActionError = null
             offerOrigin = currentSection
-            selectedOffer = OfferSelection(mission.id, mission.offerAttempt)
+            val selection = OfferSelection(mission.id, mission.offerAttempt)
+            lastPresentedOffer = selection
+            selectedOffer = selection
             currentSection = RiderSection.Missions
         }
         fun openRoute(mission: RiderMission) {
@@ -1579,6 +1598,21 @@ fun SequoRiderShell(
         val canChangeAvailability = workAvailability?.canChangeAvailability == true && !availabilityWriteInProgress &&
             !missionsAccessDenied && !missionsOffline && networkAvailable != false
         val offersEnabled = workAvailability?.availableForOffers ?: (workAvailability?.canTakeNewWork == true)
+        val incomingOffer = if (viewingHome && offersEnabled && missionListConfirmed && !missionsLoading &&
+            !missionsOffline && !missionsAccessDenied && networkAvailable != false &&
+            missionActionInProgressId == null && !zonesOpen && !homeSupportOpen &&
+            missions.none(RiderMission::isInProgress)
+        ) {
+            missions.firstOrNull {
+                it.status == MissionStatus.OFFERED_TO_COURIER && it.courierId != null &&
+                    it.offerAttempt != null && it.offerExpiresAt != null
+            }
+        } else null
+        LaunchedEffect(lifecycle, incomingOffer?.id, incomingOffer?.offerAttempt) {
+            if (incomingOffer != null) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                if (!incomingOffer.matchesOffer(lastPresentedOffer)) openOffer(incomingOffer)
+            }
+        }
         val confirmedPayoutSummary = payoutSummary.takeUnless { payoutLoading || payoutOffline || payoutAccessDenied }
         val loadHistoryMission: suspend (String) -> RiderMission? = remember(missionRepository) {
             { id -> missionRepository.getMission(id, includeRecipientDetails = false) }
@@ -1609,9 +1643,15 @@ fun SequoRiderShell(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 val workspaceHeader = viewingCourses || viewingPayout || viewingProfile
-                val headerBackground = if (workspaceHeader) Modifier.background(colors.surface) else Modifier
+                val headerBackground = when {
+                    focusedOffer -> Modifier.background(colors.primaryContainer)
+                    workspaceHeader -> Modifier.background(colors.surface)
+                    else -> Modifier
+                }
                 Box(headerBackground.statusBarsPadding()) {
-                    if (viewingHome) {
+                    if (focusedOffer) {
+                        Box(Modifier.fillMaxWidth().padding(top = 8.dp))
+                    } else if (viewingHome) {
                         RiderHomeTopBar(
                             displayName = profile.displayName,
                             online = offersEnabled,
@@ -1775,6 +1815,8 @@ fun SequoRiderShell(
                                     .takeUnless { type -> type == appText(RiderText.NotAvailableYet) }
                             },
                             onBackToMissions = { openSection(RiderSection.Missions) },
+                            onDismissOffer = goBack,
+                            onOfferExpired = { expiredOffer = selectedOffer },
                         ) else {
                             val counts = remember(missions, missionListConfirmed, missionsAccessDenied) {
                                 if (missionListConfirmed && !missionsAccessDenied) {
@@ -2023,6 +2065,8 @@ private fun missionActionText(error: Throwable): RiderText {
         "courier_workforce_unknown" -> RiderText.WorkforceConfirmationRequired
         "courier_vehicle_unknown" -> RiderText.WorkVehicleUnsupported
         "courier_fleet_mismatch" -> RiderText.OfferFleetMismatch
+        "offer_expired" -> RiderText.OfferExpired
+        "offer_unavailable" -> RiderText.OfferUnavailable
         "courier_capacity_exhausted" -> RiderText.WorkAtCapacity
         "merchant_pickup_not_ready" -> RiderText.MerchantPickupNotReady
         "pickup_assignment_changed" -> RiderText.DeliveryStepChanged

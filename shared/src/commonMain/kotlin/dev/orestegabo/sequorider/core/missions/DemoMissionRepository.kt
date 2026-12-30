@@ -16,7 +16,7 @@ interface RiderMissionRepository {
     fun close() = Unit
     suspend fun listMissions(courierId: String? = null, status: MissionStatus? = null): List<RiderMission>
     suspend fun getMission(missionId: String, includeRecipientDetails: Boolean = true): RiderMission?
-    suspend fun acceptMission(missionId: String): RiderMission
+    suspend fun acceptMission(missionId: String, offerAttempt: Long? = null): RiderMission
     suspend fun declineOffer(missionId: String, offerAttempt: Long)
     suspend fun cancelAssignment(missionId: String, assignmentAttempt: Long, reason: String)
     suspend fun hasCancellationReceipt(missionId: String, assignmentAttempt: Long): Boolean
@@ -54,10 +54,12 @@ open class FakeRiderMissionRepository(
     override suspend fun getMission(missionId: String, includeRecipientDetails: Boolean): RiderMission? =
         missionState.firstOrNull { it.id == missionId && (availableForOffers || it.status != MissionStatus.OFFERED_TO_COURIER) }
 
-    override suspend fun acceptMission(missionId: String): RiderMission =
+    override suspend fun acceptMission(missionId: String, offerAttempt: Long?): RiderMission =
         updateMission(missionId) {
-            check(availableForOffers || it.status != MissionStatus.OFFERED_TO_COURIER)
-            it.copy(status = MissionStatus.ACCEPTED_BY_COURIER, acceptedAt = "local-demo", offerAttempt = null, offerMap = null)
+            check(availableForOffers && it.status == MissionStatus.OFFERED_TO_COURIER)
+            check(offerAttempt == null || it.offerAttempt == offerAttempt)
+            it.copy(status = MissionStatus.ACCEPTED_BY_COURIER, acceptedAt = "local-demo", offerAttempt = null,
+                offerMap = null, offerExpiresAt = null, offerTiming = null, offerFareCfa = null)
         }
 
     override suspend fun declineOffer(missionId: String, offerAttempt: Long) {

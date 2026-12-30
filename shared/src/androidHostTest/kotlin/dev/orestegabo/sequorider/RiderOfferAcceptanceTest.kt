@@ -7,10 +7,13 @@ import dev.orestegabo.sequorider.core.missions.RiderOfferAcceptance
 import dev.orestegabo.sequorider.core.missions.acceptWithReadback
 import dev.orestegabo.sequorider.core.network.defaultNetworkJson
 import dev.orestegabo.sequorider.model.MissionStatus
+import dev.orestegabo.sequorider.model.RiderOfferTiming
+import dev.orestegabo.sequorider.model.approximateDispatchKm
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandler
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.ResponseException
@@ -23,6 +26,10 @@ import io.ktor.serialization.kotlinx.json.json
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -32,6 +39,50 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RiderOfferAcceptanceTest {
+    @Test
+    fun acceptsTheAttemptShownByDispatchAndReadsServerPricingAndTiming() = runBlocking {
+        Fixture { request ->
+            if (request.method == HttpMethod.Post) {
+                assertEquals(Json.parseToJsonElement("""{"offerAttempt":17}"""),
+                    Json.parseToJsonElement(request.body.toByteArray().decodeToString()))
+                respond(acceptedMission, headers = jsonHeaders)
+            } else {
+                respond("""
+                    {"id":"$missionId","deliveryCode":"delivery-fixture","orderId":"order-fixture",
+                     "status":"OFFERED_TO_COURIER","courierId":"linked-courier-profile",
+                     "deliveryMode":"STANDARD","destinationType":"CUSTOMER_ADDRESS","offerAttempt":17,
+                     "offerOpenedAt":"2030-01-02T03:04:00Z","offerExpiresAt":"2030-01-02T03:04:30Z",
+                     "offerServerTime":"2030-01-02T03:04:02Z","offerFareCfa":2400,
+                     "offerMap":{"pickup":{"latitude":6.15,"longitude":1.23},"dropoff":{"latitude":6.19,"longitude":1.25}}}
+                """.trimIndent(), headers = jsonHeaders)
+            }
+        }.use { fixture ->
+            val offer = requireNotNull(fixture.repository.getMission(missionId))
+            assertEquals(17L, offer.offerAttempt)
+            assertEquals(2400, offer.offerFareCfa)
+            assertEquals(28L, offer.offerTiming?.countdown()?.secondsRemaining)
+            assertEquals(5, offer.offerMap?.approximateDispatchKm())
+            val accepted = assertIs<RiderOfferAcceptance.Assigned>(
+                fixture.repository.acceptWithReadback(missionId, offer.offerAttempt),
+            )
+            assertEquals(missionId, accepted.mission.id)
+        }
+    }
+
+    @Test
+    fun countdownRoundsDisplaySecondsUpAndExpiresOnMonotonicTime() {
+        val time = TestTimeSource()
+        val timing = RiderOfferTiming(30.seconds, 450.milliseconds, time)
+        assertEquals(1L, timing.countdown().secondsRemaining)
+        time += 449.milliseconds
+        assertEquals(1L, timing.countdown().secondsRemaining)
+        time += 1.milliseconds
+        assertEquals(0L, timing.countdown().secondsRemaining)
+        time += 60.seconds
+        assertEquals(0f, timing.countdown().progress)
+        assertNull(RiderOfferTiming.fromServer(null, "unavailable", "2030-01-02T03:04:02Z"))
+    }
+
     @Test
     fun timeoutAfterCommitRecoversTheLinkedCourierAssignmentWithoutReposting() = runBlocking {
         val committed = AtomicBoolean(false)

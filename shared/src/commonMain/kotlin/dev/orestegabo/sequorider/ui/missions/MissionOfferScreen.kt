@@ -23,12 +23,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -53,10 +60,13 @@ import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderPayWorkforce
 import dev.orestegabo.sequorider.model.RiderSection
+import dev.orestegabo.sequorider.model.approximateDispatchKm
 import dev.orestegabo.sequorider.model.payEstimateCfa
 import dev.orestegabo.sequorider.model.riderPayWorkforce
 import dev.orestegabo.sequorider.ui.chrome.navigationIcon
+import dev.orestegabo.sequorider.ui.chrome.riderChevronBackIcon
 import dev.orestegabo.sequorider.ui.components.RiderEmptyState
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun MissionOfferCard(
@@ -124,6 +134,8 @@ internal fun MissionOfferScreen(
     onDecline: (RiderMission) -> Unit,
     onRefresh: () -> Unit,
     onBackToMissions: () -> Unit,
+    onDismissOffer: () -> Unit,
+    onOfferExpired: () -> Unit,
     modifier: Modifier = Modifier,
     declinedOfferType: String? = null,
 ) {
@@ -137,6 +149,8 @@ internal fun MissionOfferScreen(
             onAccept = { onAccept(availableOffer) },
             onDecline = { onDecline(availableOffer) },
             onRefresh = onRefresh,
+            onDismiss = onDismissOffer,
+            onExpired = onOfferExpired,
             modifier = modifier,
         )
         return
@@ -163,6 +177,8 @@ internal fun MissionOfferScreen(
                                 Text(appText(RiderText.Refresh), style = MaterialTheme.typography.titleMedium)
                             }
                         }
+                    } else if (statusMessage == RiderText.OfferExpired) {
+                        MissionActionButton(RiderText.OfferReturnToOffers, onClick = onBackToMissions)
                     } else {
                         MissionActionButton(
                             if (retryRead) RiderText.Retry else RiderText.Refresh,
@@ -207,111 +223,140 @@ private fun AvailableMissionOffer(
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     onRefresh: () -> Unit,
+    onDismiss: () -> Unit,
+    onExpired: () -> Unit,
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val pay = mission.payEstimateCfa()
-    val salaried = mission.assignmentWorkforceType.riderPayWorkforce() == RiderPayWorkforce.Salaried
-    val pickup = mission.offerMap?.pickup
-    val dropoff = mission.offerMap?.dropoff
-    val showMap = pickup != null || dropoff != null
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val mapHeight = (maxHeight * 0.41f).coerceAtMost(340.dp)
+    val timing = mission.offerTiming
+    val countdown by produceState(timing?.countdown(), timing) {
+        value = timing?.countdown()
+        while (value?.secondsRemaining?.let { it > 0 } == true) {
+            delay(200)
+            value = timing?.countdown()
+        }
+    }
+    val expired = countdown?.secondsRemaining == 0L
+    LaunchedEffect(mission.id, mission.offerAttempt, expired) {
+        if (expired) onExpired()
+    }
+    var mapExpanded by remember(mission.id, mission.offerAttempt) { mutableStateOf(false) }
+    val offerMap = mission.offerMap
+    val pickup = offerMap?.pickup
+    val dropoff = offerMap?.dropoff
+    val gutter = SequoDesign.ScreenGutter
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        color = colors.background,
+    ) {
         Column {
-            if (showMap) {
-                RiderOfferStreetMap(pickup = pickup, dropoff = dropoff, height = mapHeight)
-            }
-            Surface(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                color = colors.surface,
-                shadowElevation = 3.dp,
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    item {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                item {
+                    Box {
+                        DispatchCountdownHero(countdown?.secondsRemaining, countdown?.progress)
+                        IconButton(
+                            onClick = onDismiss,
+                            enabled = !actionInProgress,
+                            modifier = Modifier.align(Alignment.TopStart).padding(top = 22.dp),
                         ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    appText(RiderText.OfferAvailable),
-                                    color = missionAccent(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Text(
-                                    mission.displayReference,
-                                    color = colors.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                Text(
-                                    appText(if (showMap) RiderText.OfferMapAreas else RiderText.OfferMapNoAreas),
-                                    color = colors.onSurfaceVariant,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            TextButton(
-                                onClick = onRefresh,
-                                enabled = !actionInProgress,
-                                colors = ButtonDefaults.textButtonColors(contentColor = missionAccent()),
-                            ) {
-                                Icon(RiderSettingsIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text(appText(RiderText.Refresh), modifier = Modifier.padding(start = 6.dp))
-                            }
+                            Icon(riderChevronBackIcon, appText(RiderText.OfferReturnToOffers))
                         }
                     }
-                    item {
+                }
+                item {
+                    DispatchFare(mission, Modifier.fillMaxWidth().padding(horizontal = gutter))
+                }
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = gutter),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OfferMetrics(mission)
                         Surface(
-                            shape = RoundedCornerShape(15.dp),
-                            color = colors.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            color = colors.surface,
                             border = BorderStroke(1.dp, colors.outlineVariant),
                         ) {
-                            Column(
-                                Modifier.fillMaxWidth().padding(13.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                if (pay != null || salaried) {
-                                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                        if (pay != null) {
-                                            Text(
-                                                appText(RiderText.OfferEstimatedPay),
-                                                color = colors.onSurfaceVariant,
-                                                style = MaterialTheme.typography.labelLarge,
-                                            )
-                                            Text(
-                                                pay.formatMissionPay(),
-                                                color = missionAccent(),
-                                                style = MaterialTheme.typography.headlineMedium,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        } else {
-                                            Text(appText(RiderText.WorkforceSalaried), style = MaterialTheme.typography.titleMedium)
-                                        }
-                                    }
-                                    HorizontalDivider(color = colors.outlineVariant)
-                                }
-                                OfferMetrics(mission)
-                            }
+                            OfferStops(mission, detail = true, modifier = Modifier.padding(12.dp))
                         }
                     }
+                }
+                if (!expired && (pickup != null || dropoff != null)) {
                     item {
-                        OfferStops(mission, detail = true)
+                        Column(Modifier.fillMaxWidth().padding(horizontal = gutter)) {
+                            TextButton(onClick = { mapExpanded = !mapExpanded }) {
+                                Icon(RiderMissionIcons.Map, null, Modifier.size(18.dp))
+                                Text(
+                                    appText(if (mapExpanded) RiderText.OfferHideAreaMap else RiderText.OfferViewAreaMap),
+                                    modifier = Modifier.padding(start = 7.dp),
+                                )
+                            }
+                            if (mapExpanded) RiderOfferStreetMap(pickup = pickup, dropoff = dropoff, height = 220.dp)
+                        }
                     }
                 }
             }
             OfferActions(
                 canDecline = mission.offerAttempt != null,
-                pay = pay,
+                pay = mission.offerFareCfa,
                 actionInProgress = actionInProgress,
                 actionErrorText = actionErrorText,
+                expired = expired,
                 onAccept = onAccept,
                 onDecline = onDecline,
+                onDismiss = onDismiss,
+                onRefresh = onRefresh,
             )
+        }
+    }
+}
+
+@Composable
+private fun DispatchFare(mission: RiderMission, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val guaranteed = mission.offerFareCfa
+    val amount = guaranteed ?: mission.payEstimateCfa()
+    val salaried = mission.assignmentWorkforceType.riderPayWorkforce() == RiderPayWorkforce.Salaried
+    if (amount == null && !salaried) return
+    Surface(
+        modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = colors.primaryContainer.copy(alpha = 0.32f),
+        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.22f)),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 13.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            if (amount != null) {
+                val label = if (guaranteed != null) RiderText.OfferGuaranteedFare else RiderText.OfferEstimatedPay
+                Text(
+                    appText(label).uppercase(),
+                    color = missionAccent(),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    amount.formatMissionPay(),
+                    color = missionAccent(),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                Text(
+                    appText(RiderText.WorkforceSalaried),
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
     }
 }
@@ -322,8 +367,11 @@ private fun OfferActions(
     pay: Int?,
     actionInProgress: Boolean,
     actionErrorText: RiderText?,
+    expired: Boolean,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(11.dp)
@@ -340,6 +388,7 @@ private fun OfferActions(
             val label = if (pay == null) appText(RiderText.AcceptMission)
                 else appText(RiderText.OfferAcceptWithPay).replace("{amount}", pay.formatMissionPay())
             Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Icon(RiderMissionIcons.Forward, null, Modifier.padding(start = 6.dp).size(18.dp))
         }
     }
     val decline: @Composable (Modifier) -> Unit = { buttonModifier ->
@@ -373,7 +422,17 @@ private fun OfferActions(
                         color = if (actionInProgress) colors.onSurfaceVariant else colors.error,
                     )
                 }
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (actionErrorText != null && !actionInProgress && !expired) {
+                    TextButton(onClick = onRefresh) { Text(appText(RiderText.Refresh)) }
+                }
+                if (expired) {
+                    MissionActionButton(
+                        RiderText.OfferReturnToOffers,
+                        onClick = onDismiss,
+                        enabled = !actionInProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else BoxWithConstraints(Modifier.fillMaxWidth()) {
                     if (canDecline && maxWidth >= 280.dp * LocalDensity.current.fontScale) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             decline(Modifier.weight(1f))
@@ -394,7 +453,7 @@ private fun OfferActions(
 @Composable
 private fun OfferHeading(mission: RiderMission) {
     val colors = MaterialTheme.colorScheme
-    val pay = mission.payEstimateCfa()
+    val pay = mission.offerFareCfa ?: mission.payEstimateCfa()
     val salaried = mission.assignmentWorkforceType.riderPayWorkforce() == RiderPayWorkforce.Salaried
     val reference: @Composable () -> Unit = {
         Surface(shape = RoundedCornerShape(8.dp), color = colors.surfaceContainer) {
@@ -420,7 +479,7 @@ private fun OfferHeading(mission: RiderMission) {
                     fontWeight = FontWeight.Bold,
                     textAlign = alignment,
                 )
-                Text(appText(RiderText.OfferEstimatedPay), style = MaterialTheme.typography.bodySmall,
+                Text(appText(if (mission.offerFareCfa != null) RiderText.OfferGuaranteedFare else RiderText.OfferEstimatedPay), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, textAlign = alignment)
             } else if (salaried) {
                 Text(appText(RiderText.WorkforceSalaried), style = MaterialTheme.typography.bodySmall,
@@ -449,10 +508,13 @@ private fun OfferStops(mission: RiderMission, detail: Boolean, modifier: Modifie
     val references = setOf(mission.merchantSubOrderReference, mission.merchantSubOrderId, mission.displayReference, mission.code)
     val pickupName = mission.pickupName.trim().takeIf { it.isNotBlank() && it !in references }
     val pickupArea = mission.pickupArea.trim().takeIf(String::isNotBlank)
-    val pickup = listOfNotNull(pickupName, pickupArea).distinct().joinToString(" · ") { missionPlaceText(it, language) }
+    val pickup = if (detail) pickupName ?: pickupArea else
+        listOfNotNull(pickupName, pickupArea).distinct().joinToString(" · ") { missionPlaceText(it, language) }
+    val pickupDistrict = pickupArea?.takeIf { detail && pickupName != null && it != pickupName }
     val unknown = appText(RiderText.NotAvailableYet)
-    Column(modifier) {
-        OfferStop(RiderText.OfferPickup, pickup.ifBlank { unknown }, detail, first = true)
+    Column(modifier.fillMaxWidth()) {
+        OfferStop(RiderText.OfferPickup, pickup?.let { missionPlaceText(it, language) }.orEmpty().ifBlank { unknown },
+            detail, first = true, district = pickupDistrict)
         OfferStop(
             RiderText.OfferDestinationArea,
             missionPlaceText(mission.dropoffArea).ifBlank { unknown },
@@ -463,7 +525,7 @@ private fun OfferStops(mission: RiderMission, detail: Boolean, modifier: Modifie
 }
 
 @Composable
-private fun OfferStop(label: RiderText, value: String, detail: Boolean, first: Boolean) {
+private fun OfferStop(label: RiderText, value: String, detail: Boolean, first: Boolean, district: String? = null) {
     val colors = MaterialTheme.colorScheme
     val accent = if (detail) missionAccent() else colors.onSurfaceVariant
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -475,14 +537,14 @@ private fun OfferStop(label: RiderText, value: String, detail: Boolean, first: B
                         start = Offset(center.x, if (detail) 16.dp.toPx() else 24.dp.toPx()),
                         end = Offset(center.x, size.height),
                         strokeWidth = 1.5.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.5.dp.toPx())),
+                        pathEffect = if (detail) null else PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.5.dp.toPx())),
                     )
                 }
             },
             contentAlignment = Alignment.TopCenter,
         ) {
-            if (detail) {
-                Box(Modifier.padding(top = 5.dp).size(8.dp).background(accent, CircleShape))
+            if (detail && first) {
+                Box(Modifier.padding(top = 5.dp).size(9.dp).background(accent, CircleShape))
             } else {
                 Icon(
                     if (first) RiderSection.ActiveRoute.navigationIcon() else RiderMissionIcons.Pin,
@@ -493,8 +555,19 @@ private fun OfferStop(label: RiderText, value: String, detail: Boolean, first: B
             }
         }
         Column(Modifier.weight(1f).padding(bottom = if (first) 9.dp else 0.dp)) {
-            Text(appText(label), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.bodyLarge)
+            if (detail) {
+                Text(
+                    "${appText(label)} · $value",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                district?.let {
+                    Text(missionPlaceText(it), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+            } else {
+                Text(appText(label), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                Text(value, style = MaterialTheme.typography.bodyLarge)
+            }
         }
     }
 }
@@ -551,17 +624,21 @@ private fun OfferServiceType(type: String) {
 
 @Composable
 private fun OfferMetrics(mission: RiderMission) {
-    val unknown = appText(RiderText.NotAvailableYet)
-    val eta = missionEtaText(mission.etaMinutes, mission.slaLabel).takeUnless { it == unknown }
-    val type = missionModeText(mission.deliveryOptionId, mission.serviceType.name)
-    val packages = mission.packageCount.takeIf { it > 0 }?.toString()
+    val eta = missionEtaText(mission.etaMinutes, mission.slaLabel)
+        .takeUnless { it == appText(RiderText.NotAvailableYet) }
+    val approximateDistance = mission.offerMap?.approximateDispatchKm()
+    val routeDistance = mission.distanceKm.takeIf(String::isNotBlank)
     val metrics = listOfNotNull(
-        packages?.let { MissionMetric(RiderText.PackageCount, it, RiderSection.Missions.navigationIcon()) },
-        eta?.let {
-            val label = if (" min" in it || mission.etaMinutes > 0) RiderText.MissionEstimatedDuration else RiderText.EtaSla
-            MissionMetric(label, it, RiderMissionIcons.Clock, extraWeight = 1.2f)
+        routeDistance?.let { MissionMetric(RiderText.OfferDistance, it, RiderMissionIcons.Pin) }
+            ?: approximateDistance?.let { MissionMetric(RiderText.OfferStraightLineDistance, "≈ $it km", RiderMissionIcons.Pin) },
+        eta?.let { MissionMetric(
+            if (mission.etaMinutes > 0) RiderText.MissionEstimatedDuration else RiderText.OfferDeliveryWindow,
+            it,
+            RiderMissionIcons.Clock,
+        ) },
+        mission.packageCount.takeIf { it > 0 }?.let {
+            MissionMetric(RiderText.PackageCount, it.toString(), RiderSection.Missions.navigationIcon())
         },
-        MissionMetric(RiderText.MissionType, type, RiderMissionIcons.Bolt),
     )
-    MissionMetrics(metrics, tiles = false)
+    MissionMetrics(metrics, tiles = true, centered = true)
 }

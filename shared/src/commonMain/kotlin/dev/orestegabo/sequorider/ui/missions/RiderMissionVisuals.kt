@@ -4,8 +4,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -113,7 +116,7 @@ internal data class MissionMetric(
 )
 
 @Composable
-internal fun MissionMetrics(metrics: List<MissionMetric>, tiles: Boolean) {
+internal fun MissionMetrics(metrics: List<MissionMetric>, tiles: Boolean, centered: Boolean = false) {
     if (metrics.isEmpty()) return
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 275.dp * LocalDensity.current.fontScale
@@ -122,9 +125,35 @@ internal fun MissionMetrics(metrics: List<MissionMetric>, tiles: Boolean) {
                 metrics.forEach { MissionMetricContent(it, tiles, Modifier.fillMaxWidth()) }
             }
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(if (tiles) 8.dp else 10.dp)) {
-                metrics.forEach { MissionMetricContent(it, tiles, Modifier.weight(it.extraWeight)) }
+            Row(
+                modifier = if (centered) Modifier.height(IntrinsicSize.Min) else Modifier,
+                horizontalArrangement = Arrangement.spacedBy(if (tiles) 8.dp else 10.dp),
+            ) {
+                metrics.forEach { metric ->
+                    val tile = Modifier.weight(metric.extraWeight)
+                    if (centered) CenteredMissionMetricTile(metric, tile.fillMaxHeight())
+                    else MissionMetricContent(metric, tiles, tile)
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CenteredMissionMetricTile(metric: MissionMetric, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier, shape = RoundedCornerShape(11.dp), color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+        ) {
+            Icon(metric.icon, null, Modifier.size(19.dp), tint = missionAccent())
+            Text(metric.value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center)
+            Text(appText(metric.label), style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
 }
