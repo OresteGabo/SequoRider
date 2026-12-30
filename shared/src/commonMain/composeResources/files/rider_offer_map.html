@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="__MAP_LANGUAGE__">
+<html lang="__MAP_LANGUAGE__" data-map-theme="__MAP_THEME__">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,11 +12,35 @@
         * { box-sizing: border-box; }
         [hidden] { display: none !important; }
         html, body, #map { width: 100%; height: 100%; margin: 0; }
-        body { font: 14px system-ui, sans-serif; color: #233730; background: #e9eee8; overflow: hidden; }
+        :root {
+            color-scheme: light;
+            --map-paper: #e9eee8;
+            --map-ink: #233730;
+            --map-tool: #fff;
+            --map-tool-ink: #164a3a;
+            --map-edge: #abbab0;
+            --map-credit: #ffffffeb;
+        }
+        :root[data-map-theme="night"] {
+            color-scheme: dark;
+            --map-paper: #252e2a;
+            --map-ink: #e5eee8;
+            --map-tool: #293330;
+            --map-tool-ink: #e3efe8;
+            --map-edge: #71847b;
+            --map-credit: #222c28eb;
+        }
+        body { font: 14px system-ui, sans-serif; color: var(--map-ink); background: var(--map-paper); overflow: hidden; }
+        [data-map-theme="night"] .maplibregl-canvas {
+            filter: invert(1) hue-rotate(180deg) saturate(.72) brightness(.9);
+        }
+        [data-map-theme="night"] .maplibregl-ctrl-group { background: var(--map-tool); }
+        [data-map-theme="night"] .maplibregl-ctrl-group button + button { border-top-color: var(--map-edge); }
+        [data-map-theme="night"] .maplibregl-ctrl-icon { filter: invert(.9); }
         #status { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
-            gap: 8px; padding: 18px; text-align: center; background: #e9eee8; }
+            gap: 8px; padding: 18px; text-align: center; background: var(--map-paper); }
         #status p { margin: 0; }
-        #retry, #reset { font: inherit; color: #164a3a; background: #fff; border: 1px solid #abbab0;
+        #retry, #reset { font: inherit; color: var(--map-tool-ink); background: var(--map-tool); border: 1px solid var(--map-edge);
             min-width: 44px; min-height: 44px; border-radius: 7px; padding: 4px 10px; }
         #reset { position: absolute; bottom: 32px; right: 9px; font-size: 13px; }
         .maplibregl-ctrl-group button { width: 38px; height: 38px; }
@@ -26,7 +50,7 @@
         .pin.combined { width: 37px; font-size: 11px; }
         #attribution { position: absolute; inset-inline: 5px; bottom: 4px; display: flex; flex-wrap: wrap;
             justify-content: flex-end; gap: 0 6px; padding: 2px 4px; border-radius: 3px;
-            background: #ffffffeb; color: #26443a; font-size: 10px; }
+            background: var(--map-credit); color: var(--map-ink); font-size: 10px; }
         #attribution a { color: inherit; }
     </style>
 </head>

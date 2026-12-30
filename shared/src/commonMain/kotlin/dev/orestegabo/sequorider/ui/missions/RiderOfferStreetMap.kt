@@ -17,14 +17,17 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequorider.core.navigation.ScooterRoutePoint
 import dev.orestegabo.sequorider.core.network.NetworkConfig
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.model.RiderOfferMapPoint
+import dev.orestegabo.sequorider.ui.navigation.useNightRiderMap
 import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import sequorider.shared.generated.resources.Res
@@ -47,6 +50,8 @@ internal fun RiderOfferStreetMap(
     modifier: Modifier = Modifier,
 ) {
     val french = LocalAppLanguage.current == AppLanguage.French
+    val solarReference = pickup.toSolarReference() ?: dropoff.toSolarReference()
+    val night = useNightRiderMap(solarReference)
     val showStreetMap = NetworkConfig.Environment != "LOCAL_FIXTURE" && !LocalInspectionMode.current
     val template = produceState<Result<String>?>(null, showStreetMap) {
         value = if (showStreetMap) {
@@ -68,7 +73,7 @@ internal fun RiderOfferStreetMap(
     val mapHeight = if (hasMapSurface) height else height.coerceAtMost(84.dp)
     Box(modifier.fillMaxWidth().height(mapHeight).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
         if (document != null) {
-            OfferMapWebView(document, Modifier.matchParentSize())
+            OfferMapWebView(document, night, Modifier.matchParentSize())
         } else {
             val label = when {
                 showStreetMap && template == null && french -> "Chargement de la carte…"
@@ -76,15 +81,18 @@ internal fun RiderOfferStreetMap(
                 french -> "Carte indisponible"
                 else -> "Street map unavailable"
             }
-            Surface(Modifier.matchParentSize(), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+            Surface(
+                Modifier.matchParentSize(),
+                color = if (night) Color(0xFF252E2A) else Color(0xFFE9EEE8),
+                contentColor = if (night) Color(0xFFE5EEE8) else Color(0xFF233730),
+            ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(RiderMissionIcons.Pin, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    Icon(RiderMissionIcons.Pin, null, Modifier.size(24.dp))
+                    Text(label, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -99,5 +107,14 @@ private fun RiderOfferMapPoint?.toMapCoordinates(): String {
     return "[$coarseLongitude,$coarseLatitude]"
 }
 
+private fun RiderOfferMapPoint?.toSolarReference(): ScooterRoutePoint? =
+    this?.let { ScooterRoutePoint(it.latitude, it.longitude) }?.takeIf(ScooterRoutePoint::isValid)
+
+internal fun offerMapInitialDocument(document: String, night: Boolean): String =
+    document.replace("__MAP_THEME__", if (night) "night" else "day")
+
+internal fun offerMapPaletteScript(night: Boolean): String =
+    "if (document.documentElement) document.documentElement.dataset.mapTheme = '${if (night) "night" else "day"}';"
+
 @Composable
-internal expect fun OfferMapWebView(document: String, modifier: Modifier)
+internal expect fun OfferMapWebView(document: String, night: Boolean, modifier: Modifier)

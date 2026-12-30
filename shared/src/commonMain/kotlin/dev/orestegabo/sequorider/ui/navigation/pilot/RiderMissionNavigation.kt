@@ -1,6 +1,9 @@
 package dev.orestegabo.sequorider.ui.navigation.pilot
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +40,7 @@ import dev.orestegabo.sequorider.platform.RiderPilotFix
 import dev.orestegabo.sequorider.platform.RiderPilotLocation
 import dev.orestegabo.sequorider.platform.RiderPilotLocationStatus
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
+import dev.orestegabo.sequorider.ui.navigation.withLargerGuidanceText
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.max
@@ -48,12 +53,17 @@ internal fun RiderMissionNavigation(
     location: RiderPilotLocation,
     modifier: Modifier = Modifier,
     mapHeight: Dp = 240.dp,
+    largerGuidanceText: Boolean = false,
 ) {
     val target = if (stop.latitude != null && stop.longitude != null) {
         ScooterRoutePoint(stop.latitude, stop.longitude).takeIf { it.isValid() }
     } else null
     if (target == null) {
-        MissionNavigationNotice(pilotText("No map pin is saved for this stop.", "Aucun repère n’est enregistré pour cette étape."), modifier)
+        MissionNavigationNotice(
+            pilotText("No map pin is saved for this stop.", "Aucun repère n’est enregistré pour cette étape."),
+            largerGuidanceText,
+            modifier,
+        )
         return
     }
 
@@ -62,27 +72,36 @@ internal fun RiderMissionNavigation(
     val bundle = loaded?.getOrNull()
     when {
         loaded == null -> MissionNavigationNotice(
-            pilotText("Loading the offline map…", "Chargement de la carte hors ligne…"), modifier,
+            pilotText("Loading the offline map…", "Chargement de la carte hors ligne…"),
+            largerGuidanceText,
+            modifier,
         )
         bundle == null -> {
             Column(modifier.fillMaxWidth()) {
-                MissionNavigationNotice(pilotText("Could not load the offline map.", "Impossible de charger la carte hors ligne."))
+                MissionNavigationNotice(
+                    pilotText("Could not load the offline map.", "Impossible de charger la carte hors ligne."),
+                    largerGuidanceText,
+                )
                 TextButton(onClick = { loadAttempt++ }) { Text(pilotText("Retry map", "Réessayer la carte")) }
             }
         }
         !bundle.contains(target) -> MissionNavigationNotice(
-            pilotText("This stop is outside the offline Lomé map.", "Cette étape est hors de la carte hors ligne de Lomé."), modifier,
+            pilotText("This stop is outside the offline Lomé map.", "Cette étape est hors de la carte hors ligne de Lomé."),
+            largerGuidanceText,
+            modifier,
         )
-        else -> key(target) { MissionNavigationMap(bundle, target, location, mapHeight, modifier) }
+        else -> key(target) { MissionNavigationMap(bundle, target, location, mapHeight, largerGuidanceText, modifier) }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MissionNavigationMap(
     bundle: LomePilotBundle,
     target: ScooterRoutePoint,
     location: RiderPilotLocation,
     mapHeight: Dp,
+    largerGuidanceText: Boolean,
     modifier: Modifier,
 ) {
     val freshFix = rememberFreshNavigationFix(location.fix)
@@ -131,23 +150,14 @@ private fun MissionNavigationMap(
                 contentColor = colors.onPrimary,
                 disabledContentColor = colors.onPrimary.copy(alpha = 0.62f),
             )
-            Column(
-                Modifier.padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                horizontalAlignment = Alignment.End,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Icon(RiderMissionIcons.Directions, contentDescription = null, modifier = Modifier.size(19.dp))
-                    Text(
-                        statusText,
-                        modifier = Modifier.weight(1f).then(
-                            if (distance == null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
-                        ),
-                        fontWeight = if (distance != null) FontWeight.Bold else FontWeight.Medium,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp)) {
+                val stackActions = largerGuidanceText || maxWidth < 300.dp * LocalDensity.current.fontScale
+                val guidanceStyle = if (distance != null && largerGuidanceText) {
+                    MaterialTheme.typography.titleMedium
+                } else {
+                    MaterialTheme.typography.bodyMedium
+                }
+                val gpsAction: @Composable () -> Unit = {
                     TextButton(
                         onClick = when {
                             showSettings -> location.openSettings
@@ -166,8 +176,32 @@ private fun MissionNavigationMap(
                         )
                     }
                 }
-                if (showSettings) {
-                    TextButton(onClick = location.stop, colors = actionColors) { Text(pilotText("Stop GPS", "Arrêter le GPS")) }
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(RiderMissionIcons.Directions, contentDescription = null, modifier = Modifier.size(19.dp))
+                        Text(
+                            statusText,
+                            modifier = Modifier.weight(1f).then(
+                                if (distance == null) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+                            ),
+                            fontWeight = if (distance != null) FontWeight.Bold else FontWeight.Medium,
+                            style = guidanceStyle.withLargerGuidanceText(largerGuidanceText),
+                        )
+                        if (!stackActions) gpsAction()
+                    }
+                    if (stackActions || showSettings) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (stackActions) gpsAction()
+                            if (showSettings) {
+                                TextButton(onClick = location.stop, colors = actionColors) {
+                                    Text(pilotText("Stop GPS", "Arrêter le GPS"))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -186,7 +220,7 @@ private fun MissionNavigationMap(
 }
 
 @Composable
-private fun MissionNavigationNotice(text: String, modifier: Modifier = Modifier) {
+private fun MissionNavigationNotice(text: String, largerGuidanceText: Boolean, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
             .semantics { liveRegion = LiveRegionMode.Polite },
@@ -195,7 +229,7 @@ private fun MissionNavigationNotice(text: String, modifier: Modifier = Modifier)
     ) {
         val color = MaterialTheme.colorScheme.onSurfaceVariant
         Icon(RiderMissionIcons.Map, contentDescription = null, modifier = Modifier.size(17.dp), tint = color)
-        Text(text, style = MaterialTheme.typography.bodySmall, color = color)
+        Text(text, style = MaterialTheme.typography.bodySmall.withLargerGuidanceText(largerGuidanceText), color = color)
     }
 }
 

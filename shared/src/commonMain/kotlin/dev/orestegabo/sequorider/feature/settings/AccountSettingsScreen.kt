@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -24,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,7 +76,7 @@ fun AccountSettingsScreen(
     onZones: () -> Unit,
     onEarnings: () -> Unit,
     language: AppLanguage,
-    onLanguageChange: (AppLanguage) -> Unit,
+    onDisplaySettings: () -> Unit,
     notificationPreference: RiderNotificationPreference,
     notificationsLoading: Boolean,
     notificationsOffline: Boolean,
@@ -100,8 +97,6 @@ fun AccountSettingsScreen(
     onMobileMoney: (() -> Unit)? = null,
 ) {
     var panel by remember(profile.riderId) { mutableStateOf<AccountPanel?>(null) }
-    var languageOpen by remember { mutableStateOf(false) }
-    var appearanceOpen by remember { mutableStateOf(false) }
     var supportLinkFailed by remember { mutableStateOf(false) }
     val appearance = LocalRiderAppearance.current
     val uriHandler = LocalUriHandler.current
@@ -110,7 +105,6 @@ fun AccountSettingsScreen(
         supportLinkFailed = runCatching { uriHandler.openUri("https://www.sequoservice.com$path") }.isFailure
     }
 
-    val languageLabel = if (language == AppLanguage.English) RiderText.English else RiderText.French
     val notificationsEnabled = !notificationsLoading && !notificationsOffline && !notificationsAccessDenied && !notificationWriteInProgress
     val availability = profile.availability?.label() ?: appText(workAvailability.workStatusText())
     val reference = profile.publicReference?.takeIf(String::isNotBlank)
@@ -168,16 +162,15 @@ fun AccountSettingsScreen(
         }
         item {
             RiderSettingsGroup(appText(RiderText.AccountPreferences)) {
-                RiderSettingsRow(RiderSettingsIcons.Language, appText(RiderText.Language), value = appText(languageLabel)) {
-                    languageOpen = true
-                }
+                RiderSettingsRow(
+                    RiderSettingsIcons.Appearance,
+                    appText(RiderText.LanguageAndDisplay),
+                    value = appText(appearance.selected.label),
+                    onClick = onDisplaySettings,
+                )
                 RiderSettingsDivider()
                 RiderSettingsRow(RiderSettingsIcons.Bell, appText(RiderText.Notifications)) {
                     panel = AccountPanel.NotificationSettings
-                }
-                RiderSettingsDivider()
-                RiderSettingsRow(RiderSettingsIcons.Appearance, appText(RiderText.Appearance), value = appText(appearance.selected.label)) {
-                    appearanceOpen = true
                 }
             }
         }
@@ -216,13 +209,6 @@ fun AccountSettingsScreen(
         }
     }
 
-    if (languageOpen) {
-        RiderLanguageDialog(language, onClose = { languageOpen = false }) {
-            onLanguageChange(it)
-            languageOpen = false
-        }
-    }
-    if (appearanceOpen) RiderAppearanceDialog(onClose = { appearanceOpen = false })
     if (supportLinkFailed) {
         AlertDialog(
             onDismissRequest = { supportLinkFailed = false },
@@ -428,27 +414,6 @@ internal fun RiderSupportDialog(onClose: () -> Unit) {
             }) { Text(appText(RiderText.OpenSequoHelp)) }
         },
         dismissButton = { TextButton(onClick = onClose) { Text(appText(RiderText.Dismiss)) } },
-    )
-}
-
-@Composable
-private fun RiderLanguageDialog(selected: AppLanguage, onClose: () -> Unit, onSelect: (AppLanguage) -> Unit) {
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(appText(RiderText.Language)) },
-        text = {
-            Column(Modifier.fillMaxWidth().selectableGroup()) {
-                for ((language, label) in listOf(AppLanguage.English to RiderText.English, AppLanguage.French to RiderText.French)) {
-                    Row(Modifier.fillMaxWidth().selectable(selected == language, role = Role.RadioButton, onClick = { onSelect(language) })
-                        .heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = selected == language, onClick = null)
-                        Text(appText(label), style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text(appText(RiderText.Dismiss)) } },
     )
 }
 

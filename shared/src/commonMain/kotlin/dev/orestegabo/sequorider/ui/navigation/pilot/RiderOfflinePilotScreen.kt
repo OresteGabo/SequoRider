@@ -3,6 +3,8 @@ package dev.orestegabo.sequorider.ui.navigation.pilot
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,13 +48,19 @@ import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.platform.RiderPilotLocation
 import dev.orestegabo.sequorider.platform.RiderPilotLocationStatus
 import dev.orestegabo.sequorider.platform.rememberRiderPilotLocation
+import dev.orestegabo.sequorider.ui.navigation.withLargerGuidanceText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.roundToLong
 
 @Composable
-internal fun RiderOfflinePilotScreen(onClose: () -> Unit, backToHome: Boolean, modifier: Modifier = Modifier) {
+internal fun RiderOfflinePilotScreen(
+    onClose: () -> Unit,
+    backToHome: Boolean,
+    modifier: Modifier = Modifier,
+    largerGuidanceText: Boolean = false,
+) {
     var loadAttempt by remember { mutableStateOf(0) }
     val loaded by rememberLomePilotBundle(loadAttempt)
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -75,13 +83,14 @@ internal fun RiderOfflinePilotScreen(onClose: () -> Unit, backToHome: Boolean, m
             HorizontalDivider()
             val bundle = loaded?.getOrNull()
             if (bundle != null) {
-                LomePilotContent(bundle, Modifier.weight(1f))
+                LomePilotContent(bundle, largerGuidanceText, Modifier.weight(1f))
             } else {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         if (loaded == null) pilotText("Loading the offline map…", "Chargement de la carte hors ligne…")
                         else pilotText("The bundled map could not be opened.", "Impossible d’ouvrir la carte intégrée."),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyLarge.withLargerGuidanceText(largerGuidanceText),
                     )
                     if (loaded != null) TextButton(onClick = { loadAttempt++ }) { Text(pilotText("Try again", "Réessayer")) }
                 }
@@ -91,7 +100,7 @@ internal fun RiderOfflinePilotScreen(onClose: () -> Unit, backToHome: Boolean, m
 }
 
 @Composable
-private fun LomePilotContent(bundle: LomePilotBundle, modifier: Modifier) {
+private fun LomePilotContent(bundle: LomePilotBundle, largerGuidanceText: Boolean, modifier: Modifier) {
     val location = rememberRiderPilotLocation()
     var pickup by remember(bundle) { mutableStateOf(bundle.demoPins[0]) }
     var dropoff by remember(bundle) { mutableStateOf(bundle.demoPins[1]) }
@@ -99,6 +108,7 @@ private fun LomePilotContent(bundle: LomePilotBundle, modifier: Modifier) {
     var dialog by remember { mutableStateOf<PilotPinEdit?>(null) }
     var selectingOnMap by remember { mutableStateOf<PilotStop?>(null) }
     val gpsFix = location.fix
+    val nightMap = useLomePilotNight(bundle, pickup.point, dropoff.point, gpsFix)
     val accurateFix = gpsFix?.takeIf {
         it.accuracyMeters != null && it.accuracyMeters in 0f..65f && bundle.contains(it.asRoutePoint())
     }
@@ -132,18 +142,19 @@ private fun LomePilotContent(bundle: LomePilotBundle, modifier: Modifier) {
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(mapHeight),
+                night = nightMap,
             )
             if (selectingOnMap != null) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         pilotText("Tap the exact stop on the map.", "Touchez l’emplacement exact sur la carte."),
                         Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.withLargerGuidanceText(largerGuidanceText),
                     )
                     TextButton(onClick = { selectingOnMap = null }) { Text(pilotText("Cancel", "Annuler")) }
                 }
             } else {
-                LomePilotLegend(Modifier.padding(vertical = 8.dp))
+                LomePilotLegend(nightMap, Modifier.padding(vertical = 8.dp))
             }
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 14.dp),
@@ -157,6 +168,7 @@ private fun LomePilotContent(bundle: LomePilotBundle, modifier: Modifier) {
                     accurate = accurateFix != null,
                     nextStop = nextStop,
                     onStopSelected = { nextStop = it },
+                    largerGuidanceText = largerGuidanceText,
                 )
                 Text(
                     pilotText("Route pins", "Repères de l’itinéraire"),
@@ -212,6 +224,7 @@ private fun LomePilotContent(bundle: LomePilotBundle, modifier: Modifier) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PilotRouteCard(
     location: RiderPilotLocation,
@@ -221,6 +234,7 @@ private fun PilotRouteCard(
     accurate: Boolean,
     nextStop: PilotStop,
     onStopSelected: (PilotStop) -> Unit,
+    largerGuidanceText: Boolean,
 ) {
     val colors = MaterialTheme.colorScheme
     val active = location.status in setOf(RiderPilotLocationStatus.Ready, RiderPilotLocationStatus.FindingSignal)
@@ -245,18 +259,18 @@ private fun PilotRouteCard(
                     is ScooterRouteResult.Unavailable -> plannedRoute.reason.pilotMessage()
                     null -> pilotText("Calculating route…", "Calcul de l’itinéraire…")
                 },
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.withLargerGuidanceText(largerGuidanceText),
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
                 statusText,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.withLargerGuidanceText(largerGuidanceText),
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (active) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PilotStop.entries.forEach { stop ->
                         FilterChip(
                             selected = nextStop == stop,
@@ -268,7 +282,11 @@ private fun PilotRouteCard(
             }
             val live = guidance.result
             if (live is ScooterRouteResult.Unavailable) {
-                Text(live.reason.pilotMessage(), style = MaterialTheme.typography.bodySmall, color = colors.error)
+                Text(
+                    live.reason.pilotMessage(),
+                    style = MaterialTheme.typography.bodySmall.withLargerGuidanceText(largerGuidanceText),
+                    color = colors.error,
+                )
             }
             if (live is ScooterRouteResult.Found && location.fix != null) {
                 val progress = guidance.progress
@@ -280,7 +298,11 @@ private fun PilotRouteCard(
                         pilotText("Near your selected stop", "Vous approchez du point sélectionné")
                     else -> pilotDistance(progress.remainingMeters) + pilotText(" remaining", " restants")
                 }
-                Text(routeDetail, style = MaterialTheme.typography.titleSmall, color = colors.primary)
+                Text(
+                    routeDetail,
+                    style = MaterialTheme.typography.titleSmall.withLargerGuidanceText(largerGuidanceText),
+                    color = colors.primary,
+                )
             }
             val plannedSnap = plannedRoute as? ScooterRouteResult.Found
             if ((plannedSnap?.destinationSnapDistanceMeters ?: 0.0) > 25 ||
@@ -288,11 +310,11 @@ private fun PilotRouteCard(
                 Text(
                     pilotText("The route follows the nearest mapped road. Check the last stretch at the pin.",
                         "L’itinéraire suit la route cartographiée la plus proche. Vérifiez le dernier tronçon sur place."),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.withLargerGuidanceText(largerGuidanceText),
                     color = colors.onSurfaceVariant,
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = if (active) location.stop else location.start,
                     enabled = location.status != RiderPilotLocationStatus.RequestingPermission,

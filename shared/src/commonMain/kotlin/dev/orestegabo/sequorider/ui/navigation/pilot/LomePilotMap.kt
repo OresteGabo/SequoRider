@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequorider.core.navigation.ScooterRoutePoint
 import dev.orestegabo.sequorider.platform.RiderPilotFix
+import dev.orestegabo.sequorider.ui.navigation.useNightRiderMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan
@@ -52,6 +52,18 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.tan
+
+@Composable
+internal fun useLomePilotNight(
+    bundle: LomePilotBundle,
+    pickup: ScooterRoutePoint?,
+    dropoff: ScooterRoutePoint?,
+    fix: RiderPilotFix?,
+): Boolean {
+    val gpsPoint = fix?.let { ScooterRoutePoint(it.latitude, it.longitude) }?.takeIf(bundle::contains)
+    val solarReference = gpsPoint ?: pickup?.takeIf(bundle::contains) ?: dropoff?.takeIf(bundle::contains)
+    return useNightRiderMap(solarReference)
+}
 
 @Composable
 internal fun LomePilotMap(
@@ -63,9 +75,10 @@ internal fun LomePilotMap(
     fix: RiderPilotFix?,
     onSelectPoint: ((ScooterRoutePoint) -> Unit)?,
     modifier: Modifier = Modifier,
+    night: Boolean = useLomePilotNight(bundle, pickup, dropoff, fix),
+    interactive: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val palette = if (colors.surface.luminance() < 0.4f) DarkMap else LightMap
+    val palette = if (night) DarkMap else LightMap
     val uriHandler = LocalUriHandler.current
     val projection = remember(bundle) { LomeProjection(bundle) }
     val geometry = remember(bundle) { PilotMapPaths(projection, bundle) }
@@ -115,7 +128,8 @@ internal fun LomePilotMap(
         })
     BoxWithConstraints(modifier.clip(RoundedCornerShape(14.dp)).background(palette.ground)) {
         Canvas(
-            Modifier.fillMaxSize().then(gestures).semantics { contentDescription = mapDescription },
+            Modifier.matchParentSize().then(if (interactive) gestures else Modifier)
+                .semantics { contentDescription = mapDescription },
         ) {
             val scale = projection.scale(size, camera.zoom)
             if (scale <= 0f) return@Canvas
@@ -160,37 +174,39 @@ internal fun LomePilotMap(
                 drawPin(screen(singleTarget), if (pickupPoint != null) palette.pickup else palette.dropoff, 8.dp.toPx())
             }
         }
-        val controls: @Composable () -> Unit = {
-            MapControl("+", pilotText("Zoom in", "Zoom avant")) {
-                camera = camera.copy(zoom = (camera.zoom * 1.5f).coerceAtMost(35f))
+        if (interactive) {
+            val controls: @Composable () -> Unit = {
+                MapControl("+", pilotText("Zoom in", "Zoom avant"), palette) {
+                    camera = camera.copy(zoom = (camera.zoom * 1.5f).coerceAtMost(35f))
+                }
+                MapControl("−", pilotText("Zoom out", "Zoom arrière"), palette) {
+                    camera = camera.copy(zoom = (camera.zoom / 1.5f).coerceAtLeast(1f))
+                }
+                MapControl("◎", pilotText("Recenter map", "Recentrer la carte"), palette) {
+                    camera = gpsPoint?.let { point ->
+                        val riderPoint = projection.project(point)
+                        if (singleTarget != null) projection.fit(singleTarget, riderPoint)
+                        else PilotMapCamera(riderPoint, camera.zoom)
+                    } ?: fitted
+                }
             }
-            MapControl("−", pilotText("Zoom out", "Zoom arrière")) {
-                camera = camera.copy(zoom = (camera.zoom / 1.5f).coerceAtLeast(1f))
+            val controlsModifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+            if (maxHeight < 170.dp) {
+                Row(controlsModifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) { controls() }
+            } else {
+                Column(controlsModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) { controls() }
             }
-            MapControl("◎", pilotText("Recenter map", "Recentrer la carte")) {
-                camera = gpsPoint?.let { point ->
-                    val riderPoint = projection.project(point)
-                    if (singleTarget != null) projection.fit(singleTarget, riderPoint)
-                    else PilotMapCamera(riderPoint, camera.zoom)
-                } ?: fitted
-            }
-        }
-        val controlsModifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
-        if (maxHeight < 170.dp) {
-            Row(controlsModifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) { controls() }
-        } else {
-            Column(controlsModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) { controls() }
         }
         Surface(
             onClick = { runCatching { uriHandler.openUri("https://www.openstreetmap.org/copyright") } },
             modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
             shape = RoundedCornerShape(4.dp),
-            color = colors.surface,
+            color = palette.chrome,
+            contentColor = palette.onChrome,
         ) {
             Text(
                 bundle.attribution,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                color = colors.onSurfaceVariant,
                 style = MaterialTheme.typography.labelSmall,
             )
         }
@@ -198,13 +214,14 @@ internal fun LomePilotMap(
 }
 
 @Composable
-private fun MapControl(glyph: String, description: String, onClick: () -> Unit) {
+private fun MapControl(glyph: String, description: String, palette: PilotMapPalette, onClick: () -> Unit) {
     Surface(
         modifier = Modifier.size(44.dp).semantics { contentDescription = description },
         onClick = onClick,
         shape = CircleShape,
         shadowElevation = 1.dp,
-        color = MaterialTheme.colorScheme.surface,
+        color = palette.chrome,
+        contentColor = palette.onChrome,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(glyph, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
@@ -213,9 +230,9 @@ private fun MapControl(glyph: String, description: String, onClick: () -> Unit) 
 }
 
 @Composable
-internal fun LomePilotLegend(modifier: Modifier = Modifier) {
+internal fun LomePilotLegend(night: Boolean, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    val palette = if (colors.surface.luminance() < 0.4f) DarkMap else LightMap
+    val palette = if (night) DarkMap else LightMap
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         listOf(
             pilotText("Pickup", "Retrait") to palette.pickup,
@@ -236,17 +253,20 @@ private data class PilotMapPalette(
     val ground: Color, val water: Color, val green: Color, val blocks: Color,
     val road: Color, val mainRoad: Color, val route: Color, val secondaryRoute: Color,
     val pickup: Color, val dropoff: Color, val gps: Color,
+    val chrome: Color, val onChrome: Color,
 )
 
 private val LightMap = PilotMapPalette(
     Color(0xFFF4F2E9), Color(0xFFABCED7), Color(0xFFDCE7D3), Color(0xFFE6DFD2),
     Color(0xFFC9C6B9), Color(0xFFDEAA65), Color(0xFF126046), Color(0xFF6D937F),
     Color(0xFF13795A), Color(0xFF984329), Color(0xFF2668D7),
+    Color(0xFFFFFFFB), Color(0xFF233730),
 )
 private val DarkMap = PilotMapPalette(
     Color(0xFF242B29), Color(0xFF274A5D), Color(0xFF344A36), Color(0xFF393936),
     Color(0xFF646766), Color(0xFFB78855), Color(0xFF7EDAB3), Color(0xFF78A092),
     Color(0xFF419B77), Color(0xFFEB9B77), Color(0xFF579DFF),
+    Color(0xFF292F2C), Color(0xFFF0F5F0),
 )
 
 private data class PilotMapPaths(val areas: Map<String, Path>, val roads: Map<String, Path>) {

@@ -18,7 +18,7 @@ internal interface RiderAppearanceStorage {
 internal class RiderAppearancePreferences(private val storage: RiderAppearanceStorage) {
     fun load(): RiderAppearance {
         val value = storage.read()
-        return RiderAppearance.entries.firstOrNull { it.storedValue == value } ?: RiderAppearance.System
+        return RiderAppearance.entries.firstOrNull { it.storedValue == value } ?: RiderAppearance.Light
     }
 
     fun save(appearance: RiderAppearance) = storage.write(appearance.storedValue)
@@ -29,7 +29,7 @@ internal data class RiderAppearanceState(
     val onSelect: (RiderAppearance) -> Unit,
 )
 
-internal val LocalRiderAppearance = compositionLocalOf { RiderAppearanceState(RiderAppearance.System) {} }
+internal val LocalRiderAppearance = compositionLocalOf { RiderAppearanceState(RiderAppearance.Light) {} }
 
 @Composable
 internal expect fun rememberRiderAppearancePreferences(): RiderAppearancePreferences

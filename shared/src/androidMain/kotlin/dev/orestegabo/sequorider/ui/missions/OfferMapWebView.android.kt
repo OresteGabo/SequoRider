@@ -10,12 +10,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal actual fun OfferMapWebView(document: String, modifier: Modifier) {
+internal actual fun OfferMapWebView(document: String, night: Boolean, modifier: Modifier) {
+    val currentNight = rememberUpdatedState(night)
     key(document) {
         AndroidView(
             modifier = modifier,
@@ -32,6 +34,9 @@ internal actual fun OfferMapWebView(document: String, modifier: Modifier) {
                         javaScriptCanOpenWindowsAutomatically = false
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            view.evaluateJavascript(offerMapPaletteScript(currentNight.value), null)
+                        }
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             if (request.isForMainFrame && request.hasGesture() && request.url.toString() in offerMapAttributionUrls) {
                                 try {
@@ -43,9 +48,10 @@ internal actual fun OfferMapWebView(document: String, modifier: Modifier) {
                             return true
                         }
                     }
-                    loadDataWithBaseURL(OfferMapDocumentOrigin, document, "text/html", "utf-8", null)
+                    loadDataWithBaseURL(OfferMapDocumentOrigin, offerMapInitialDocument(document, night), "text/html", "utf-8", null)
                 }
             },
+            update = { it.evaluateJavascript(offerMapPaletteScript(night), null) },
             onRelease = { view ->
                 view.stopLoading()
                 view.destroy()

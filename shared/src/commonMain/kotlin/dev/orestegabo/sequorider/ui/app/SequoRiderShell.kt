@@ -107,6 +107,8 @@ import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
 import dev.orestegabo.sequorider.feature.settings.rememberRiderLanguagePreferences
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
+import dev.orestegabo.sequorider.feature.settings.LocalRiderNavigation
+import dev.orestegabo.sequorider.feature.settings.RiderDisplaySettingsScreen
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.feature.settings.missionModeText
@@ -196,6 +198,7 @@ fun SequoRiderShell(
     var currentSection by remember { mutableStateOf(RiderSection.Home) }
     val activeMissionStore = rememberRiderActiveMissionStore()
     val connectivity = rememberRiderConnectivity()
+    val navigationOptions = LocalRiderNavigation.current.options
     val languagePreferences = rememberRiderLanguagePreferences()
     var language by remember(languagePreferences) { mutableStateOf(languagePreferences.load()) }
     val deviceId = rememberAuthDeviceId()
@@ -283,6 +286,7 @@ fun SequoRiderShell(
     var expiredOffer by remember(missionRepository) { mutableStateOf<OfferSelection?>(null) }
     var historyOrigin by remember(missionRepository) { mutableStateOf(RiderSection.Home) }
     var zonesOpen by remember(missionRepository) { mutableStateOf(false) }
+    var displaySettingsOpen by remember(missionRepository) { mutableStateOf(false) }
     var offlinePilotOpen by remember { mutableStateOf(false) }
     var homeSupportOpen by remember(missionRepository) { mutableStateOf(false) }
     var coursesTab by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(CoursesTab.InProgress) }
@@ -1307,6 +1311,7 @@ fun SequoRiderShell(
             RiderOfflinePilotScreen(
                 onClose = closePilot,
                 backToHome = signedInUser != null || useLocalDemo,
+                largerGuidanceText = navigationOptions.largerGuidanceText,
                 modifier = modifier,
             )
             return@CompositionLocalProvider
@@ -1438,6 +1443,7 @@ fun SequoRiderShell(
             selectedOffer = null
             inboxOpen = false
             zonesOpen = false
+            displaySettingsOpen = false
             mobileMoneyOpen = false
             if (section != RiderSection.ActiveRoute) deliveryProof = null
             if (section != RiderSection.Payout) withdrawalOpen = false
@@ -1702,6 +1708,17 @@ fun SequoRiderShell(
             return@CompositionLocalProvider
         }
 
+        if (displaySettingsOpen && viewingProfile) {
+            val closeDisplaySettings = { displaySettingsOpen = false }
+            RiderBackHandler(enabled = true, onBack = closeDisplaySettings)
+            RiderDisplaySettingsScreen(
+                language = language,
+                onLanguageChange = ::changeLanguage,
+                onBack = closeDisplaySettings,
+                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+            return@CompositionLocalProvider
+        }
         if (zonesOpen && (viewingHome || viewingProfile)) {
             RiderDeliveryZonesFlow(
                 api = zonePreferencesApi,
@@ -2099,7 +2116,7 @@ fun SequoRiderShell(
                             onEarnings = { openSection(RiderSection.Payout) },
                             onMobileMoney = if (useLocalDemo) null else { { mobileMoneyOpen = true } },
                             language = language,
-                            onLanguageChange = ::changeLanguage,
+                            onDisplaySettings = { displaySettingsOpen = true },
                             notificationPreference = notificationPreference,
                             notificationsLoading = notificationsLoading,
                             notificationsOffline = notificationsOffline,

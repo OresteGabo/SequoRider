@@ -3,6 +3,7 @@ package dev.orestegabo.sequorider.ui.missions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
@@ -10,6 +11,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
+import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
 import platform.WebKit.WKNavigationActionPolicy
 import platform.WebKit.WKNavigationDelegateProtocol
@@ -21,9 +23,10 @@ import platform.darwin.NSObject
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
-internal actual fun OfferMapWebView(document: String, modifier: Modifier) {
+internal actual fun OfferMapWebView(document: String, night: Boolean, modifier: Modifier) {
+    val currentNight = rememberUpdatedState(night)
     key(document) {
-        val navigation = remember { OfferMapNavigationDelegate() }
+        val navigation = remember { OfferMapNavigationDelegate { currentNight.value } }
         UIKitView(
             modifier = modifier,
             factory = {
@@ -34,9 +37,10 @@ internal actual fun OfferMapWebView(document: String, modifier: Modifier) {
                 WKWebView(frame = CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = config).apply {
                     navigationDelegate = navigation
                     scrollView.scrollEnabled = false
-                    loadHTMLString(document, baseURL = NSURL.URLWithString(OfferMapDocumentOrigin))
+                    loadHTMLString(offerMapInitialDocument(document, night), baseURL = NSURL.URLWithString(OfferMapDocumentOrigin))
                 }
             },
+            update = { it.evaluateJavaScript(offerMapPaletteScript(night), completionHandler = null) },
             onRelease = { view ->
                 view.stopLoading()
                 view.navigationDelegate = null
@@ -47,7 +51,10 @@ internal actual fun OfferMapWebView(document: String, modifier: Modifier) {
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private class OfferMapNavigationDelegate : NSObject(), WKNavigationDelegateProtocol {
+private class OfferMapNavigationDelegate(private val currentNight: () -> Boolean) : NSObject(), WKNavigationDelegateProtocol {
+    override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
+        webView.evaluateJavaScript(offerMapPaletteScript(currentNight()), completionHandler = null)
+    }
     override fun webView(
         webView: WKWebView,
         decidePolicyForNavigationAction: WKNavigationAction,

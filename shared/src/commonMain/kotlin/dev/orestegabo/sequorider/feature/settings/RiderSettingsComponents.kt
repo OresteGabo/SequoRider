@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -103,19 +105,54 @@ internal fun RiderSettingsRow(
 }
 
 @Composable
+internal fun RiderSettingsChoice(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    leading: @Composable () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onSelect)
+            .heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        leading()
+        RiderSettingsLabels(title, subtitle, Modifier.weight(1f))
+        RadioButton(selected = selected, onClick = null)
+    }
+}
+
+@Composable
 internal fun RiderSettingsToggle(
     icon: ImageVector,
     title: String,
     checked: Boolean,
     enabled: Boolean,
+    subtitle: String? = null,
     onChange: (Boolean) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
         .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsMark(icon)
-        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        RiderSettingsLabels(title, subtitle, Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable
+private fun RiderSettingsLabels(title: String, subtitle: String?, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (subtitle != null) FontWeight.SemiBold else FontWeight.Normal,
+        )
+        if (subtitle != null) {
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -169,6 +206,33 @@ internal object RiderSettingsIcons {
         moveTo(9f, 9.5f); curveTo(9f, 6.2f, 15f, 6.2f, 15f, 9.5f)
         curveTo(15f, 11.6f, 12f, 11.3f, 12f, 14f)
         moveTo(12f, 17f); lineTo(12f, 17.1f)
+    }
+    val Sun = settingsIcon("Light mode") {
+        moveTo(16f, 12f); curveTo(16f, 14.2f, 14.2f, 16f, 12f, 16f)
+        curveTo(9.8f, 16f, 8f, 14.2f, 8f, 12f); curveTo(8f, 9.8f, 9.8f, 8f, 12f, 8f)
+        curveTo(14.2f, 8f, 16f, 9.8f, 16f, 12f); close()
+        moveTo(12f, 2.5f); lineTo(12f, 5f)
+        moveTo(12f, 19f); lineTo(12f, 21.5f)
+        moveTo(2.5f, 12f); lineTo(5f, 12f)
+        moveTo(19f, 12f); lineTo(21.5f, 12f)
+        moveTo(5.3f, 5.3f); lineTo(7f, 7f)
+        moveTo(17f, 17f); lineTo(18.7f, 18.7f)
+        moveTo(5.3f, 18.7f); lineTo(7f, 17f)
+        moveTo(17f, 7f); lineTo(18.7f, 5.3f)
+    }
+    val SystemTheme = settingsIcon("System theme") {
+        moveTo(8f, 3f); lineTo(16f, 3f); quadTo(18f, 3f, 18f, 5f)
+        lineTo(18f, 19f); quadTo(18f, 21f, 16f, 21f); lineTo(8f, 21f)
+        quadTo(6f, 21f, 6f, 19f); lineTo(6f, 5f); quadTo(6f, 3f, 8f, 3f); close()
+        moveTo(10f, 6f); lineTo(14f, 6f)
+        moveTo(11f, 18f); lineTo(13f, 18f)
+    }
+    val TextSize = settingsIcon("Text size") {
+        moveTo(3f, 17f); lineTo(7.5f, 6f); lineTo(12f, 17f)
+        moveTo(4.5f, 13f); lineTo(10.5f, 13f)
+        moveTo(20f, 10.5f); lineTo(20f, 17f)
+        moveTo(20f, 14f); curveTo(20f, 9.7f, 14f, 9.7f, 14f, 14f)
+        curveTo(14f, 18.3f, 20f, 18.3f, 20f, 14f)
     }
     val Appearance = settingsIcon("Appearance") {
         moveTo(20.8f, 14f); curveTo(19.8f, 18f, 16.3f, 21f, 12f, 21f)
