@@ -2,16 +2,22 @@ package dev.orestegabo.sequorider.core.payout
 
 import dev.orestegabo.sequorider.core.network.NetworkConfig
 import dev.orestegabo.sequorider.core.network.RiderRequestSession
-import dev.orestegabo.sequorider.core.network.withRiderSession
 import dev.orestegabo.sequorider.core.network.createSequoHttpClient
+import dev.orestegabo.sequorider.core.network.withRiderSession
 import dev.orestegabo.sequorider.model.PayoutEntryStatus
 import dev.orestegabo.sequorider.model.PayoutHistoryItem
 import dev.orestegabo.sequorider.model.PayoutStatus
 import dev.orestegabo.sequorider.model.PayoutSummary
+import dev.orestegabo.sequorider.model.RiderPayoutAccount
+import dev.orestegabo.sequorider.model.RiderPayoutAccountProvider
+import dev.orestegabo.sequorider.model.RiderPayoutAccountState
+import dev.orestegabo.sequorider.model.RiderPayoutAccountStatus
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
+import io.ktor.client.request.put
+import io.ktor.client.request.setBody
 import kotlinx.serialization.Serializable
 
 class RiderPayoutApiClient(
@@ -34,6 +40,22 @@ class RiderPayoutApiClient(
             bearer()
         }.body<List<RiderPayoutHistoryItemDto>>().map { it.toModel() }
 
+    suspend fun account(): RiderPayoutAccountState =
+        httpClient.get(apiUrl("rider/payouts/account")) {
+            bearer()
+        }.body<RiderPayoutAccountStateDto>().toModel()
+
+    suspend fun submitAccount(
+        provider: RiderPayoutAccountProvider,
+        phoneNumber: String,
+        accountHolderName: String,
+        idempotencyKey: String,
+    ): RiderPayoutAccountState =
+        httpClient.put(apiUrl("rider/payouts/account")) {
+            bearer()
+            setBody(RiderPayoutAccountSubmission(provider, phoneNumber, accountHolderName, idempotencyKey))
+        }.body<RiderPayoutAccountStateDto>().toModel()
+
     fun close() = httpClient.close()
 
     private fun io.ktor.client.request.HttpRequestBuilder.bearer() {
@@ -50,6 +72,15 @@ class NetworkRiderPayoutRepository(
     override suspend fun summary(): PayoutSummary = apiClient.summary()
 
     override suspend fun history(): List<PayoutHistoryItem> = apiClient.history()
+
+    override suspend fun account(): RiderPayoutAccountState = apiClient.account()
+
+    override suspend fun submitAccount(
+        provider: RiderPayoutAccountProvider,
+        phoneNumber: String,
+        accountHolderName: String,
+        idempotencyKey: String,
+    ): RiderPayoutAccountState = apiClient.submitAccount(provider, phoneNumber, accountHolderName, idempotencyKey)
 
     override fun close() = apiClient.close()
 }
@@ -135,4 +166,48 @@ private data class RiderPayoutHistoryItemDto(
             account = account,
             direction = direction,
         )
+}
+
+@Serializable
+private data class RiderPayoutAccountSubmission(
+    val provider: RiderPayoutAccountProvider,
+    val phoneNumber: String,
+    val accountHolderName: String,
+    val idempotencyKey: String,
+)
+
+@Serializable
+private data class RiderPayoutAccountStateDto(
+    val verifiedAccount: RiderPayoutAccountDto? = null,
+    val latestRequest: RiderPayoutAccountDto? = null,
+) {
+    fun toModel(): RiderPayoutAccountState {
+        check(verifiedAccount == null || verifiedAccount.status == RiderPayoutAccountStatus.VERIFIED) {
+            "Unexpected status for a verified receiving account."
+        }
+        return RiderPayoutAccountState(verifiedAccount?.toModel(), latestRequest?.toModel())
+    }
+}
+
+@Serializable
+private data class RiderPayoutAccountDto(
+    val id: String,
+    val provider: RiderPayoutAccountProvider,
+    val phoneNumber: String,
+    val accountHolderName: String,
+    val status: RiderPayoutAccountStatus,
+    val submittedAt: String,
+    val reviewedAt: String? = null,
+    val reason: String? = null,
+) {
+    fun toModel(): RiderPayoutAccount = RiderPayoutAccount(
+        id = id,
+        provider = provider,
+        phoneNumber = phoneNumber,
+        accountHolderName = accountHolderName,
+        status = status,
+        submittedAt = submittedAt,
+        reviewedAt = reviewedAt,
+        reason = reason,
+    )
 }

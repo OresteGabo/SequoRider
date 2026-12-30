@@ -42,9 +42,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderPanelShape
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
@@ -240,7 +241,7 @@ fun PayoutScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.titleSmall,
                                     )
-                                    SequoPanel {
+                                    RiderCard {
                                         Column {
                                             rows.forEachIndexed { index, record ->
                                                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -260,7 +261,7 @@ fun PayoutScreen(
     if (actual != null) {
         when (sheet) {
             EarningsSheet.Balance -> BalanceDetails(actual, amountsVisible, isDemo) { sheet = null }
-            EarningsSheet.Ledger -> FullLedger(records, missionsById) { sheet = null }
+            EarningsSheet.Ledger -> RiderEarningsLedger(records, missionsById, onDismiss = { sheet = null })
             null -> Unit
         }
     }
@@ -276,7 +277,7 @@ private fun EarningsRecap(
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
+        shape = RiderPanelShape,
         color = lerp(colors.surfaceContainerLow, colors.tertiaryContainer, 0.13f),
     ) {
         Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -359,7 +360,7 @@ private fun EarningsBalance(
     onWithdrawal: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    SequoPanel {
+    RiderCard {
         Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 appText(RiderText.RecordedRemainingPay).uppercase(),
@@ -376,7 +377,7 @@ private fun EarningsBalance(
             val detailsLabel = earningsText("Balance details", "Détail du solde")
             val primaryLabel = if (onWithdrawal == null) detailsLabel
             else earningsText("Mobile Money withdrawals", "Retraits Mobile Money")
-            SequoActionButton(onClick = onWithdrawal ?: onDetails, modifier = Modifier.fillMaxWidth()) {
+            RiderActionButton(onClick = onWithdrawal ?: onDetails, modifier = Modifier.fillMaxWidth()) {
                 Icon(RiderSection.Payout.navigationIcon(), contentDescription = null, modifier = Modifier.padding(end = 7.dp).size(19.dp))
                 Text(primaryLabel, textAlign = TextAlign.Center)
             }
@@ -436,10 +437,13 @@ private fun BalanceDetails(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FullLedger(
+internal fun RiderEarningsLedger(
     records: List<PayoutHistoryItem>,
-    missionsById: Map<String, RiderHistoryEntry>,
+    missionsById: Map<String, RiderHistoryEntry> = emptyMap(),
     onDismiss: () -> Unit,
+    isLoading: Boolean = false,
+    readError: RiderText? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         LazyColumn(
@@ -447,6 +451,25 @@ private fun FullLedger(
             contentPadding = PaddingValues(start = SequoDesign.ScreenGutter, end = SequoDesign.ScreenGutter, bottom = 20.dp),
         ) {
             item { EarningsSheetHeader(earningsText("All ledger records", "Toutes les écritures"), onDismiss) }
+            if (isLoading || readError != null) {
+                item {
+                    Text(
+                        appText(readError ?: RiderText.PayoutLoading),
+                        modifier = Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (onRetry != null && readError != null) {
+                        TextButton(onClick = onRetry) { Text(appText(RiderText.Retry)) }
+                    }
+                }
+            } else if (records.isEmpty()) {
+                item {
+                    RiderEmptyState(
+                        icon = RiderSection.Payout.navigationIcon(),
+                        title = earningsText("No earnings records yet", "Aucune écriture de gains"),
+                    )
+                }
+            }
             itemsIndexed(records, key = { _, record -> record.id }) { index, record ->
                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 EarningsLedgerRow(record, missionsById[record.missionId], fullDate = true)

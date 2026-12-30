@@ -150,8 +150,11 @@ import dev.orestegabo.sequorider.ui.navigation.RiderBackHandler
 import dev.orestegabo.sequorider.ui.notifications.RiderNotificationsScreen
 import dev.orestegabo.sequorider.ui.navigation.riderBackDestination
 import dev.orestegabo.sequorider.ui.navigation.pilot.RiderOfflinePilotScreen
+import dev.orestegabo.sequorider.ui.payout.MobileMoneyFlow
 import dev.orestegabo.sequorider.ui.payout.PayoutScreen
+import dev.orestegabo.sequorider.ui.payout.RiderEarningsRecords
 import dev.orestegabo.sequorider.ui.payout.RiderWithdrawalScreen
+import dev.orestegabo.sequorider.ui.payout.RiderWithdrawalStatusScreen
 import dev.orestegabo.sequorider.ui.route.ActiveRouteScreen
 import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofScreen
 import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofDraft
@@ -310,6 +313,7 @@ fun SequoRiderShell(
     var payoutAccessDenied by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var payoutRefresh by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(0) }
     var withdrawalOpen by remember(payoutRepository) { mutableStateOf(false) }
+    var mobileMoneyOpen by remember(payoutRepository) { mutableStateOf(false) }
     var notifications by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(if (useLocalDemo) DemoRiderData.notifications else emptyList<RiderNotification>()) }
     var notificationPreference by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(RiderNotificationPreference()) }
     var notificationRefreshJob by remember(notificationsRepository) { mutableStateOf<Job?>(null) }
@@ -1428,6 +1432,7 @@ fun SequoRiderShell(
         fun openSection(section: RiderSection) {
             selectedOffer = null
             inboxOpen = false
+            mobileMoneyOpen = false
             if (section != RiderSection.ActiveRoute) deliveryProof = null
             if (section != RiderSection.Payout) withdrawalOpen = false
             currentSection = section
@@ -1499,7 +1504,20 @@ fun SequoRiderShell(
             return@CompositionLocalProvider
         }
 
+        if (mobileMoneyOpen && !useLocalDemo && (currentSection == RiderSection.Account || viewingWithdrawal)) {
+            MobileMoneyFlow(
+                repository = payoutRepository,
+                offline = payoutNetworkUnavailable,
+                onClose = { mobileMoneyOpen = false },
+                onProfile = if (currentSection == RiderSection.Account) null else { { openSection(RiderSection.Account) } },
+                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+            return@CompositionLocalProvider
+        }
+
         if (viewingWithdrawal) {
+            var statusOpen by remember(payoutRepository) { mutableStateOf(false) }
+            var ledgerOpen by remember(payoutRepository) { mutableStateOf(false) }
             var retry by remember(payoutRepository) { mutableStateOf(0) }
             var result by remember(payoutRepository, retry, payoutNetworkUnavailable) { mutableStateOf<Result<PayoutSummary>?>(null) }
             var supportOpen by remember(payoutRepository) { mutableStateOf(false) }
@@ -1519,16 +1537,46 @@ fun SequoRiderShell(
                 else -> null
             }
             val closeWithdrawal = { withdrawalOpen = false }
-            RiderBackHandler(enabled = !supportOpen, onBack = closeWithdrawal)
-            RiderWithdrawalScreen(
-                summary = result?.getOrNull(),
-                isLoading = result == null && !payoutNetworkUnavailable,
-                readError = readError,
-                onBack = closeWithdrawal,
-                onRetry = { retry++ },
-                onSupport = { supportOpen = true },
-                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
-            )
+            val back = if (statusOpen) {
+                { statusOpen = false }
+            } else {
+                closeWithdrawal
+            }
+            val loading = result == null && !payoutNetworkUnavailable
+            val withdrawalModifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+            RiderBackHandler(enabled = !supportOpen && !ledgerOpen, onBack = back)
+            if (statusOpen) {
+                RiderWithdrawalStatusScreen(
+                    summary = result?.getOrNull(),
+                    isLoading = loading,
+                    readError = readError,
+                    onClose = back,
+                    onRefresh = { retry++ },
+                    onHome = { openSection(RiderSection.Home) },
+                    onHistory = { ledgerOpen = true },
+                    onSupport = { supportOpen = true },
+                    modifier = withdrawalModifier,
+                )
+            } else {
+                RiderWithdrawalScreen(
+                    summary = result?.getOrNull(),
+                    isLoading = loading,
+                    readError = readError,
+                    onBack = closeWithdrawal,
+                    onRetry = { retry++ },
+                    onSupport = { supportOpen = true },
+                    onViewStatus = { statusOpen = true },
+                    onManageNumber = { mobileMoneyOpen = true },
+                    modifier = withdrawalModifier,
+                )
+            }
+            if (ledgerOpen) {
+                RiderEarningsRecords(
+                    repository = payoutRepository,
+                    offline = payoutNetworkUnavailable,
+                    onDismiss = { ledgerOpen = false },
+                )
+            }
             if (supportOpen) RiderSupportDialog(onClose = { supportOpen = false })
             return@CompositionLocalProvider
         }
@@ -2036,6 +2084,7 @@ fun SequoRiderShell(
                             onHistory = ::openHistory,
                             onZones = { zonesOpen = true },
                             onEarnings = { openSection(RiderSection.Payout) },
+                            onMobileMoney = if (useLocalDemo) null else { { mobileMoneyOpen = true } },
                             language = language,
                             onLanguageChange = ::changeLanguage,
                             notificationPreference = notificationPreference,

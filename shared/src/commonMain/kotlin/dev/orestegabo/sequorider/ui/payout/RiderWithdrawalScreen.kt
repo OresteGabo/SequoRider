@@ -1,6 +1,5 @@
 package dev.orestegabo.sequorider.ui.payout
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,10 +29,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import androidx.compose.ui.unit.sp
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
@@ -51,6 +51,8 @@ internal fun RiderWithdrawalScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onSupport: () -> Unit,
+    onViewStatus: () -> Unit,
+    onManageNumber: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -65,17 +67,16 @@ internal fun RiderWithdrawalScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 WithdrawalBalance(recordedBalance, isLoading, readError, onRetry)
-                WithdrawalReceivingAccount()
+                WithdrawalReceivingAccount(onManageNumber)
                 if (currentSummary?.payable == true) WithdrawalStatus(currentSummary.transferStatus)
             }
             HorizontalDivider(color = colors.outlineVariant)
             Surface(color = colors.surface) {
-                SequoActionButton(
-                    onClick = onSupport,
+                RiderActionButton(
+                    onClick = onViewStatus,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 10.dp),
                 ) {
-                    Icon(RiderMissionIcons.Message, contentDescription = null, modifier = Modifier.padding(end = 7.dp).size(20.dp))
-                    Text(earningsText("Contact support", "Contacter l’assistance"), textAlign = TextAlign.Center)
+                    Text(earningsText("View withdrawal status", "Voir le statut du retrait"), textAlign = TextAlign.Center)
                 }
             }
         }
@@ -113,18 +114,27 @@ private fun WithdrawalHeader(onBack: () -> Unit, onSupport: () -> Unit) {
 @Composable
 private fun WithdrawalBalance(amount: Long?, isLoading: Boolean, readError: RiderText?, onRetry: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f)),
-    ) {
+    val title = appText(RiderText.RecordedRemainingPay)
+    if (amount != null) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+            Text(amount.earningsCfa(), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 38.sp, fontWeight = FontWeight.Bold),
+                color = colors.primary, textAlign = TextAlign.Center)
+        }
+        return
+    }
+    RiderCard {
         Column(Modifier.padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(RiderSection.Payout.navigationIcon(), contentDescription = null, modifier = Modifier.size(21.dp))
                 Text(
-                    appText(RiderText.RecordedRemainingPay),
+                    title,
                     modifier = Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
@@ -136,7 +146,7 @@ private fun WithdrawalBalance(amount: Long?, isLoading: Boolean, readError: Ride
                     horizontalArrangement = Arrangement.spacedBy(9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(Modifier.size(18.dp), color = colors.onPrimaryContainer, strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(18.dp), color = colors.primary, strokeWidth = 2.dp)
                     Text(earningsText("Loading recorded balance…", "Chargement du solde enregistré…"), style = MaterialTheme.typography.bodyMedium)
                 }
                 readError != null -> {
@@ -145,16 +155,10 @@ private fun WithdrawalBalance(amount: Long?, isLoading: Boolean, readError: Ride
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    SequoOutlineButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 14.dp)) {
+                    RiderOutlineButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 14.dp)) {
                         Text(appText(RiderText.Retry))
                     }
                 }
-                amount != null -> Text(
-                    amount.earningsCfa(),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                )
                 else -> Text(
                     earningsText("No recorded payable balance is available for this account.", "Aucun solde payable enregistré n’est disponible pour ce compte."),
                     style = MaterialTheme.typography.bodyMedium,
@@ -165,9 +169,9 @@ private fun WithdrawalBalance(amount: Long?, isLoading: Boolean, readError: Ride
 }
 
 @Composable
-private fun WithdrawalReceivingAccount() {
+private fun WithdrawalReceivingAccount(onManageNumber: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    SequoPanel {
+    RiderCard {
         Row(
             Modifier.fillMaxWidth().padding(SequoDesign.CardPadding),
             horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -193,6 +197,9 @@ private fun WithdrawalReceivingAccount() {
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
+                RiderOutlineButton(onClick = onManageNumber, modifier = Modifier.fillMaxWidth()) {
+                    Text(earningsText("Manage payout number", "Gérer le numéro de versement"), textAlign = TextAlign.Center)
+                }
             }
         }
     }

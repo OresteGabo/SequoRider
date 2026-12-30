@@ -97,6 +97,7 @@ fun AccountSettingsScreen(
     modifier: Modifier = Modifier,
     notificationPreferenceLoaded: Boolean = true,
     notificationWriteInProgress: Boolean = false,
+    onMobileMoney: (() -> Unit)? = null,
 ) {
     var panel by remember(profile.riderId) { mutableStateOf<AccountPanel?>(null) }
     var languageOpen by remember { mutableStateOf(false) }
@@ -159,6 +160,10 @@ fun AccountSettingsScreen(
                 RiderSettingsRow(RiderSection.ActiveRoute.navigationIcon(), appText(RiderText.HomeZones), onClick = onZones)
                 RiderSettingsDivider()
                 RiderSettingsRow(RiderSection.Payout.navigationIcon(), appText(RiderText.AccountEarnings), onClick = onEarnings)
+                if (onMobileMoney != null) {
+                    RiderSettingsDivider()
+                    RiderSettingsRow(RiderSection.Payout.navigationIcon(), appText(RiderText.MobileMoneyAccount), onClick = onMobileMoney)
+                }
             }
         }
         item {
