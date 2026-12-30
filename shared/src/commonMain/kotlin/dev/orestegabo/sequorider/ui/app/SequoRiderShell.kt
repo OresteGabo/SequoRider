@@ -36,11 +36,15 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import dev.orestegabo.sequorider.core.application.RiderApplicationApi
+import dev.orestegabo.sequorider.core.application.RiderApplicationRequest
+import dev.orestegabo.sequorider.core.application.RiderApplicationResponse
 import dev.orestegabo.sequorider.core.auth.AuthApiClient
 import dev.orestegabo.sequorider.core.auth.AuthApiException
 import dev.orestegabo.sequorider.core.auth.AuthRepository
 import dev.orestegabo.sequorider.core.auth.AuthUserMessage
 import dev.orestegabo.sequorider.core.auth.CurrentUser
+import dev.orestegabo.sequorider.core.auth.hasRiderAccess
 import dev.orestegabo.sequorider.core.auth.GoogleSignInFailureReason
 import dev.orestegabo.sequorider.core.auth.GoogleSignInResult
 import dev.orestegabo.sequorider.core.auth.SecureSessionCache
@@ -75,9 +79,14 @@ import dev.orestegabo.sequorider.core.payout.DemoPayoutRepository
 import dev.orestegabo.sequorider.core.payout.NetworkRiderPayoutRepository
 import dev.orestegabo.sequorider.core.payout.RiderPayoutApiClient
 import dev.orestegabo.sequorider.core.network.NetworkConfig
+import dev.orestegabo.sequorider.core.network.SequoApiException
 import dev.orestegabo.sequorider.core.network.RiderActionNeedsRetryException
 import dev.orestegabo.sequorider.core.network.defaultNetworkJson
 import dev.orestegabo.sequorider.model.PayoutSummary
+import dev.orestegabo.sequorider.feature.auth.RiderApplicantDraft
+import dev.orestegabo.sequorider.feature.auth.RiderApplicantProgress
+import dev.orestegabo.sequorider.feature.auth.RiderApplicantScreen
+import dev.orestegabo.sequorider.feature.auth.RiderApplicantStage
 import dev.orestegabo.sequorider.feature.auth.RiderAuthScreen
 import dev.orestegabo.sequorider.feature.settings.AccountSettingsScreen
 import dev.orestegabo.sequorider.feature.settings.rememberRiderLanguagePreferences
@@ -159,15 +168,23 @@ fun SequoRiderShell(
     DisposableEffect(authRepository) { onDispose(authRepository::close) }
     val scope = rememberCoroutineScope()
     var signedInUser by remember { mutableStateOf<CurrentUser?>(null) }
-    var accessToken by remember { mutableStateOf<String?>(null) }
+    var sessionOriginToken by remember { mutableStateOf<String?>(null) }
     var useLocalDemo by remember { mutableStateOf(false) }
+    val courierWorkspace = useLocalDemo || signedInUser?.hasRiderAccess() == true
+    val applicantUser = signedInUser?.takeUnless { courierWorkspace }
     val profile = if (useLocalDemo) DemoRiderData.profile else dev.orestegabo.sequorider.model.RiderProfile(
         riderId = signedInUser?.id.orEmpty(),
         publicReference = signedInUser?.publicReference,
         displayName = signedInUser?.displayName.orEmpty(),
         fleetClass = null, availability = null, serviceZone = "", payoutProvider = null, kycApproved = null,
     )
-    val riderSession = remember(authRepository, accessToken) { authRepository.requestSession(accessToken) }
+    val riderSession = remember(authRepository, sessionOriginToken) { authRepository.requestSession(sessionOriginToken) }
+    val applicationApi = remember(riderSession) { RiderApplicationApi(riderSession) }
+    DisposableEffect(applicationApi) { onDispose(applicationApi::close) }
+    var applicantProgress by remember(riderSession) { mutableStateOf<RiderApplicantProgress?>(null) }
+    var applicantRefreshing by remember(riderSession) { mutableStateOf(false) }
+    var applicantSubmitting by remember(riderSession) { mutableStateOf(false) }
+    var applicantError by remember(riderSession) { mutableStateOf<RiderText?>(null) }
     val missionRepository = remember(signedInUser, riderSession, useLocalDemo) {
         if (!useLocalDemo) {
             NetworkRiderMissionRepository(
@@ -264,7 +281,7 @@ fun SequoRiderShell(
         val signOutFromGoogle = signedInUser?.provider.equals("GOOGLE", ignoreCase = true)
         workspaceScope.cancel()
         signedInUser = null
-        accessToken = null
+        sessionOriginToken = null
         currentSection = RiderSection.Missions
         scope.launch {
             try {
@@ -278,13 +295,82 @@ fun SequoRiderShell(
     }
 
     suspend fun openRiderWorkspace(user: CurrentUser) {
-        val savedToken = sessionStore.get()?.accessToken
+        val origin = authRepository.workspaceOrigin(user.id)
             ?: throw AuthApiException(401, AuthUserMessage.SessionRestoreFailed)
         currentCoroutineContext().ensureActive()
-        accessToken = savedToken
-        currentSection = if (activeMissionStore.read(user.id) != null) RiderSection.ActiveRoute else RiderSection.Missions
+        sessionOriginToken = origin
+        currentSection = if (user.hasRiderAccess() && activeMissionStore.read(user.id) != null) {
+            RiderSection.ActiveRoute
+        } else {
+            RiderSection.Missions
+        }
         signedInUser = user
         canRetrySavedSession = false
+    }
+
+    suspend fun showApplication(response: RiderApplicationResponse) {
+        applicantProgress = response.toProgress()
+        if (!response.canAccessRiderWorkspace) return
+        val user = authRepository.restoreSavedSession()
+        if (user?.hasRiderAccess() == true) {
+            openRiderWorkspace(user)
+        } else {
+            applicantError = RiderText.ApplicantSignInAgain
+        }
+    }
+
+    fun refreshApplication() {
+        if (applicantUser == null || applicantRefreshing || applicantSubmitting) return
+        applicantRefreshing = true
+        applicantError = null
+        workspaceScope.launch {
+            try {
+                riderRequest { showApplication(applicationApi.status()) }
+                    .onFailure { applicantError = RiderText.ApplicantLoadFailed }
+            } finally {
+                applicantRefreshing = false
+            }
+        }
+    }
+
+    fun submitApplication(draft: RiderApplicantDraft) {
+        if (applicantUser == null || applicantRefreshing || applicantSubmitting ||
+            applicantProgress?.stage != RiderApplicantStage.NEW
+        ) return
+        applicantSubmitting = true
+        applicantError = null
+        workspaceScope.launch {
+            try {
+                val request = RiderApplicationRequest(
+                    displayName = draft.displayName.trim(),
+                    city = draft.city.trim(),
+                    neighborhood = draft.neighborhood.trim(),
+                    landmark = draft.landmark?.trim()?.takeIf(String::isNotBlank),
+                    vehicleType = draft.vehicleType.name,
+                    acknowledged = draft.acknowledged,
+                )
+                val submission = riderRequest { applicationApi.submit(request) }
+                if (submission.isSuccess) {
+                    riderRequest { showApplication(submission.getOrThrow()) }
+                        .onFailure { applicantError = RiderText.ApplicantLoadFailed }
+                } else {
+                    val error = submission.exceptionOrNull() as? SequoApiException
+                    if (error?.statusCode in setOf(400, 422)) {
+                        applicantError = RiderText.ApplicantCheckDetails
+                    } else {
+                        // Read the saved application when the POST may have committed before its response was lost.
+                        val observed = riderRequest { applicationApi.status() }.getOrNull()
+                        if (observed != null && observed.state != RiderApplicantStage.NEW.name) {
+                            riderRequest { showApplication(observed) }.onFailure { applicantError = RiderText.ApplicantLoadFailed }
+                        } else {
+                            applicantError = RiderText.ApplicantSubmitUnconfirmed
+                        }
+                    }
+                }
+            } finally {
+                applicantSubmitting = false
+            }
+        }
     }
 
     suspend fun restoreRiderWorkspace() {
@@ -307,12 +393,12 @@ fun SequoRiderShell(
 
     LaunchedEffect(authRepository, workspaceScope) {
         authRepository.sessionEnd.collect { end ->
-            if (end == null || end.originToken != accessToken) return@collect
+            if (end == null || end.originToken != sessionOriginToken) return@collect
             workspaceScope.cancel()
-            authError = authMessageText(end.message)
+            authError = if (applicantUser != null) RiderText.ApplicantSignInAgain else authMessageText(end.message)
             canRetrySavedSession = false
             signedInUser = null
-            accessToken = null
+            sessionOriginToken = null
             currentSection = RiderSection.Missions
         }
     }
@@ -435,7 +521,7 @@ fun SequoRiderShell(
     }
 
     fun refreshMissions(showLoading: Boolean = true, requestScope: CoroutineScope = workspaceScope): Job? {
-        if ((!useLocalDemo && signedInUser == null) || missionActionInProgressId != null) return null
+        if (!courierWorkspace || missionActionInProgressId != null) return null
         if (networkAvailable == false) return null
         missionRefreshJob?.takeIf { it.isActive }?.let { return it }
 
@@ -463,7 +549,7 @@ fun SequoRiderShell(
         refreshPreference: Boolean = showLoading,
         requestScope: CoroutineScope = workspaceScope,
     ) {
-        if ((!useLocalDemo && signedInUser == null) || notificationWriteInProgress || networkAvailable == false) return
+        if (!courierWorkspace || notificationWriteInProgress || networkAvailable == false) return
         if (!showLoading && notificationRefreshJob?.isActive == true) return
         notificationRefreshJob?.cancel()
         val refresh = requestScope.launch(start = CoroutineStart.LAZY) {
@@ -646,7 +732,12 @@ fun SequoRiderShell(
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, missionRepository, profile.riderId, connectivity) {
+    LaunchedEffect(lifecycle, applicationApi, applicantUser?.id) {
+        if (applicantUser != null) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            refreshApplication()
+        }
+    }
+    LaunchedEffect(lifecycle, missionRepository, profile.riderId, connectivity, courierWorkspace) {
         if (useLocalDemo) {
             refreshNotifications(showLoading = false, refreshPreference = true, requestScope = this)
             refreshMissions(requestScope = this)?.join()
@@ -664,13 +755,13 @@ fun SequoRiderShell(
                                 authLoading = true
                                 restoreRiderWorkspace()
                             }
-                        } else if (wasAvailable == false || missionsOffline) {
+                        } else if (courierWorkspace && (wasAvailable == false || missionsOffline)) {
                             refreshNotifications(showLoading = false, refreshPreference = true, requestScope = this)
                             refreshMissions(requestScope = this)?.join()
                         }
                     }
                 }
-                if (signedInUser != null) {
+                if (courierWorkspace) {
                     refreshNotifications(showLoading = false, refreshPreference = true, requestScope = this)
                     refreshMissions(requestScope = this)?.join()
                     while (isActive) {
@@ -691,7 +782,7 @@ fun SequoRiderShell(
         payoutLoading = false
         payoutOffline = false
         payoutAccessDenied = false
-        if (!viewingPayout || (!useLocalDemo && signedInUser == null)) return@LaunchedEffect
+        if (!viewingPayout || !courierWorkspace) return@LaunchedEffect
         if (payoutNetworkUnavailable && !useLocalDemo) {
             payoutOffline = true
             return@LaunchedEffect
@@ -1011,6 +1102,23 @@ fun SequoRiderShell(
             return@CompositionLocalProvider
         }
 
+        if (applicantUser != null) {
+            RiderApplicantScreen(
+                accountKey = applicantUser.id,
+                initialName = applicantUser.backendDisplayName ?: applicantUser.name,
+                status = applicantProgress,
+                isRefreshing = applicantRefreshing,
+                isSubmitting = applicantSubmitting,
+                errorMessage = applicantError?.let { appText(it) },
+                onSubmit = ::submitApplication,
+                onRefresh = ::refreshApplication,
+                onSignOut = ::exitAccount,
+                onLanguageChange = ::changeLanguage,
+                modifier = modifier,
+            )
+            return@CompositionLocalProvider
+        }
+
         val backDestination = riderBackDestination(currentSection)
         val canGoBack = viewingOffer || backDestination != null
         val goBack: () -> Unit = {
@@ -1257,6 +1365,14 @@ fun SequoRiderShell(
     }
 }
 
+private fun RiderApplicationResponse.toProgress(): RiderApplicantProgress =
+    RiderApplicantProgress(
+        stage = RiderApplicantStage.valueOf(state),
+        contactAvailable = contactAvailable,
+        submittedAt = submittedAt,
+        updatedAt = updatedAt,
+    )
+
 private const val MissionRefreshIntervalMillis = 20_000L
 
 private data class OfferSelection(val missionId: String, val attempt: Long?)
@@ -1337,17 +1453,17 @@ private fun userFacingAuthError(error: Throwable): RiderText = authMessageText((
 private fun authMessageText(message: AuthUserMessage?): RiderText =
     when (message) {
         AuthUserMessage.TooManyAttempts,
-        AuthUserMessage.SocialSignInUnavailable -> RiderText.AuthGoogleUnavailable
+        AuthUserMessage.SocialSignInUnavailable,
+        AuthUserMessage.GoogleSignInUnavailable -> RiderText.AuthGoogleUnavailable
         AuthUserMessage.GoogleSignInTemporarilyUnavailable -> RiderText.AuthGoogleNotConfigured
         AuthUserMessage.ProfileLoadFailed -> RiderText.AuthProfileFailed
         AuthUserMessage.SessionRestoreFailed -> RiderText.AuthSessionEnded
         AuthUserMessage.RiderRoleRequired -> RiderText.AuthRiderRequired
         AuthUserMessage.RiderAccountUnavailable -> RiderText.AuthRiderAccountUnavailable
-        AuthUserMessage.AccountUsesAnotherMethod,
-        AuthUserMessage.GoogleSignInUnavailable,
-        AuthUserMessage.GoogleSignInExpired,
+        AuthUserMessage.AccountUsesAnotherMethod -> RiderText.AuthGoogleLinkRequired
+        AuthUserMessage.GoogleSignInExpired -> RiderText.AuthGoogleExpired
         AuthUserMessage.GoogleMissingEmail,
-        AuthUserMessage.GoogleEmailUnverified,
+        AuthUserMessage.GoogleEmailUnverified -> RiderText.AuthGoogleVerifiedEmailRequired
         AuthUserMessage.GoogleSignInCouldNotVerify,
         null -> RiderText.AuthGoogleFailed
     }

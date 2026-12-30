@@ -7,13 +7,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-fun TestAccountLoginEntry(available: suspend () -> Boolean, onSignIn: suspend (String,String) -> Unit,
-    french: Boolean = false, modifier: Modifier = Modifier) {
+fun TestAccountLoginEntry(
+    available: suspend () -> Boolean,
+    onSignIn: suspend (String, String) -> Unit,
+    french: Boolean = false,
+    modifier: Modifier = Modifier,
+    interactionEnabled: Boolean = true,
+) {
     var enabled by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
@@ -23,7 +29,19 @@ fun TestAccountLoginEntry(available: suspend () -> Boolean, onSignIn: suspend (S
     val scope=rememberCoroutineScope()
     LaunchedEffect(Unit) { try { enabled=available() } catch(e:CancellationException){throw e} catch(_:Exception){} }
     if (!enabled) return
-    TextButton(onClick={open=true;failed=false},modifier=modifier) { Text(if(french) "Connexion au compte de test" else "Sign in to a test account") }
+    TextButton(
+        onClick = {
+            open = true
+            failed = false
+        },
+        enabled = interactionEnabled,
+        modifier = modifier,
+    ) {
+        Text(
+            text = if (french) "Connexion au compte de test" else "Sign in to a test account",
+            textDecoration = TextDecoration.Underline,
+        )
+    }
     if(open) AlertDialog(onDismissRequest={if(!busy){open=false;password=""}},
         title={Text(if(french) "Compte de test" else "Test account")},
         text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -32,7 +50,7 @@ fun TestAccountLoginEntry(available: suspend () -> Boolean, onSignIn: suspend (S
             OutlinedTextField(password,{password=it;failed=false},label={Text(if(french) "Mot de passe" else "Password")},singleLine=true,enabled=!busy,visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,autoCorrectEnabled=false))
             if(failed) Text(if(french) "Connexion refusee. Verifiez les identifiants, l'application et la date d'expiration du compte." else "Sign-in failed. Check the credentials, app and account expiry.",color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
         }},
-        confirmButton={TextButton(enabled=!busy && username.isNotBlank() && password.isNotBlank(),onClick={
+        confirmButton={TextButton(enabled=interactionEnabled && !busy && username.isNotBlank() && password.isNotBlank(),onClick={
             busy=true;failed=false
             scope.launch {try {onSignIn(username.trim(),password);password="";open=false}
                 catch(e:CancellationException){throw e} catch(_:Exception){failed=true}

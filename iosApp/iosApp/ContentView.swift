@@ -26,21 +26,30 @@ private enum GoogleSignInPresenter {
     }
 
     static func signIn(complete: @escaping (any GoogleSignInResult) -> Void) {
-        guard let presenter = topViewController(),
-              let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
+        guard let clientID = Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String,
               clientID.hasSuffix(".apps.googleusercontent.com") else {
-            complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.unavailable))
+            complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.notconfigured))
             return
         }
 
         let callbackScheme = clientID.split(separator: ".").reversed().joined(separator: ".")
         let urlTypes = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
         guard urlTypes.contains(where: { ($0["CFBundleURLSchemes"] as? [String])?.contains(callbackScheme) == true }) else {
-            complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.unavailable))
+            complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.notconfigured))
             return
         }
 
         let serverClientID = Bundle.main.object(forInfoDictionaryKey: "GIDServerClientID") as? String
+        if let serverClientID, !serverClientID.hasSuffix(".apps.googleusercontent.com") {
+            complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.notconfigured))
+            return
+        }
+
+        guard let presenter = topViewController() else {
+            complete(GoogleSignInResultFailure(reason: GoogleSignInFailureReason.unavailable))
+            return
+        }
+
         GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID, serverClientID: serverClientID)
         GIDSignIn.sharedInstance.signIn(withPresenting: presenter) { result, error in
             if let error = error as NSError? {

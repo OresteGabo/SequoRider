@@ -169,7 +169,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "if [ \"YES\" = \"$OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED\" ]; then\n  echo \"Skipping Gradle build task invocation due to OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED environment variable set to \\\"YES\\\"\"\n  exit 0\nfi\ncd \"$SRCROOT/..\"\n./gradlew :shared:embedAndSignAppleFrameworkForXcode\n";
+			shellScript = "set -eu\ncd \"$SRCROOT/..\"\nif [ \"${OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED:-NO}\" = \"YES\" ]; then\n  # The IDE supplies the framework. Copy Compose resources into the Xcode app bundle.\n  ./gradlew :shared:syncComposeResourcesForIos\nelse\n  ./gradlew :shared:embedAndSignAppleFrameworkForXcode\nfi\n\nresource_dir=\"$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/compose-resources/composeResources/sequorider.shared.generated.resources/drawable\"\nfor resource in sequo_brand_symbol.png sequo_brand_symbol_dark.png rider_auth_courier.png rider_auth_google_icon.xml; do\n  if [ ! -s \"$resource_dir/$resource\" ]; then\n    printf 'error: Missing bundled SequoRider sign-in resource: %s\\n' \"$resource\" >&2\n    exit 1\n  fi\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

@@ -19,7 +19,7 @@ class AuthRepository(
     private val sessionEndState = MutableStateFlow<RiderSessionEnd?>(null)
     internal val sessionEnd = sessionEndState.asStateFlow()
 
-    private class Workspace(val originToken: String, val riderId: String) {
+    private class Workspace(val originToken: String, val userId: String, var requiresCourierRole: Boolean) {
         var needsProfileValidation = false
     }
 
@@ -41,25 +41,31 @@ class AuthRepository(
 
     suspend fun loginWithGoogle(idToken: String): CurrentUser = sessionMutex.withLock {
         if (idToken.isBlank()) throw GoogleIdTokenMissingException()
-        startWorkspace(authApiClient.loginWithGoogle(idToken).session)
+        startWorkspace(authApiClient.loginWithGoogle(idToken).session, allowApplicant = true)
     }
 
     suspend fun restoreSavedSession(): CurrentUser? = sessionMutex.withLock {
         val session = sessionStore.get() ?: return@withLock null
-        val riderId = workspace?.riderId ?: sessionStore.getRememberedUser()?.id
+        val remembered = sessionStore.getRememberedUser()
+        val userId = workspace?.userId ?: remembered?.id
+        val requiresCourierRole = workspace?.requiresCourierRole ?: (remembered?.hasRiderAccess() != false)
         withSessionValidation {
             val user = try {
-                validateProfile(session, riderId)
+                validateProfile(session, userId, requiresCourierRole)
             } catch (error: AuthApiException) {
                 if (error.statusCode != 401) throw error
-                refreshSession(session, riderId)
+                refreshSession(session, userId, requiresCourierRole)
             }
             if (workspace == null) {
-                workspace = Workspace(requireNotNull(sessionStore.get()).accessToken, user.id)
+                workspace = Workspace(requireNotNull(sessionStore.get()).accessToken, user.id, user.hasRiderAccess())
                 sessionEndState.value = null
             }
             user
         }
+    }
+
+    internal suspend fun workspaceOrigin(userId: String): String? = sessionMutex.withLock {
+        workspace?.takeIf { it.userId == userId }?.originToken
     }
 
     internal fun requestSession(originToken: String?): RiderRequestSession = RiderRequestSession(
@@ -72,7 +78,7 @@ class AuthRepository(
                 if (current.accessToken != rejectedToken) return@withLock current.accessToken
 
                 withSessionValidation {
-                    refreshSession(current, workspace?.riderId)
+                    refreshSession(current, workspace?.userId, workspace?.requiresCourierRole != false)
                     sessionStore.get()?.accessToken
                 }
             }
@@ -84,7 +90,11 @@ class AuthRepository(
 
     suspend fun currentUser(): CurrentUser? = sessionMutex.withLock {
         val session = sessionStore.get() ?: return@withLock null
-        withSessionValidation { validateProfile(session, workspace?.riderId) }
+        val remembered = sessionStore.getRememberedUser()
+        withSessionValidation {
+            validateProfile(session, workspace?.userId ?: remembered?.id,
+                workspace?.requiresCourierRole ?: (remembered?.hasRiderAccess() != false))
+        }
     }
     suspend fun getRememberedUser(): CurrentUser? = sessionStore.getRememberedUser()
     suspend fun hasCachedRefreshToken(): Boolean = secureSessionCache.hasCachedRefreshToken()
@@ -95,15 +105,19 @@ class AuthRepository(
     private suspend fun workspaceSession(originToken: String?): AuthSession? {
         val current = workspace?.takeIf { it.originToken == originToken } ?: return null
         val session = sessionStore.get() ?: return null
-        if (current.needsProfileValidation) withSessionValidation { validateProfile(session, current.riderId) }
+        if (current.needsProfileValidation) withSessionValidation { validateProfile(session, current.userId, current.requiresCourierRole) }
         return session
     }
 
-    private suspend fun startWorkspace(session: AuthSession, expectedUserId: String? = null): CurrentUser {
+    private suspend fun startWorkspace(
+        session: AuthSession,
+        expectedUserId: String? = null,
+        allowApplicant: Boolean = false,
+    ): CurrentUser {
         val user = try {
-            verifiedUser(session, expectedUserId)
+            verifiedUser(session, expectedUserId, requiresCourierRole = !allowApplicant)
         } catch (error: Exception) {
-            // A Google exchange can create a device session before Rider verifies the courier role.
+            // Sign-in can create a device session before Rider validates the account profile.
             withContext(NonCancellable) { revokeSession(session) }
             throw error
         }
@@ -111,7 +125,7 @@ class AuthRepository(
             try {
                 saveTokens(session)
                 sessionStore.saveRememberedUser(user)
-                workspace = Workspace(session.accessToken, user.id)
+                workspace = Workspace(session.accessToken, user.id, user.hasRiderAccess())
                 sessionEndState.value = null
             } catch (error: Exception) {
                 try { clearSession() } finally { revokeSession(session) }
@@ -121,29 +135,32 @@ class AuthRepository(
         return user
     }
 
-    private suspend fun refreshSession(session: AuthSession, riderId: String?): CurrentUser =
+    private suspend fun refreshSession(session: AuthSession, userId: String?, requiresCourierRole: Boolean): CurrentUser =
         withContext(NonCancellable) {
             val refreshed = authApiClient.refreshSession(session.refreshToken)
             // Persist rotation before profile validation, so an unavailable /me does not lose the new token.
             workspace?.needsProfileValidation = true
             saveTokens(refreshed)
-            validateProfile(refreshed, riderId)
+            validateProfile(refreshed, userId, requiresCourierRole)
         }
 
-    private suspend fun validateProfile(session: AuthSession, riderId: String?): CurrentUser {
-        val user = verifiedUser(session, riderId)
+    private suspend fun validateProfile(session: AuthSession, userId: String?, requiresCourierRole: Boolean): CurrentUser {
+        val user = verifiedUser(session, userId, requiresCourierRole)
         sessionStore.saveRememberedUser(user)
-        workspace?.needsProfileValidation = false
+        workspace?.let {
+            if (user.hasRiderAccess()) it.requiresCourierRole = true
+            it.needsProfileValidation = false
+        }
         return user
     }
 
-    private suspend fun verifiedUser(session: AuthSession, expectedUserId: String?): CurrentUser {
+    private suspend fun verifiedUser(session: AuthSession, expectedUserId: String?, requiresCourierRole: Boolean): CurrentUser {
         val user = authApiClient.currentUser(session.accessToken)
         if (!user.active || !user.status.equals("ACTIVE", ignoreCase = true) ||
             user.id.isBlank() || (expectedUserId != null && user.id != expectedUserId)) {
             throw AuthApiException(403, AuthUserMessage.RiderAccountUnavailable)
         }
-        if (!user.hasRiderAccess()) throw AuthApiException(403, AuthUserMessage.RiderRoleRequired)
+        if (requiresCourierRole && !user.hasRiderAccess()) throw AuthApiException(403, AuthUserMessage.RiderRoleRequired)
         return user
     }
 

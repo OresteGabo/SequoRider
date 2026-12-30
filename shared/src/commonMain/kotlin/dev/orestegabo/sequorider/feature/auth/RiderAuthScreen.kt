@@ -7,19 +7,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,6 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,10 +44,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,8 +67,8 @@ import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
 import org.jetbrains.compose.resources.painterResource
 import sequorider.shared.generated.resources.Res
-import sequorider.shared.generated.resources.onboarding_rider_icon_large
-import sequorider.shared.generated.resources.rider_auth_clock
+import sequorider.shared.generated.resources.rider_auth_apple_icon
+import sequorider.shared.generated.resources.rider_auth_courier
 import sequorider.shared.generated.resources.rider_auth_google_icon
 import sequorider.shared.generated.resources.rider_auth_lock
 import sequorider.shared.generated.resources.rider_auth_package
@@ -84,103 +94,189 @@ fun RiderAuthScreen(
     Box(
         modifier = modifier.fillMaxSize().background(
             Brush.verticalGradient(
-                colors = listOf(colors.primaryContainer.copy(alpha = 0.86f), colors.background, colors.surfaceContainerLow),
+                colorStops = arrayOf(
+                    0f to colors.primaryContainer.copy(alpha = 0.60f),
+                    0.48f to colors.background,
+                    1f to colors.surfaceContainerLow,
+                ),
             ),
         ),
     ) {
         RiderAuthBackgroundIcons()
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeContentPadding()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = SequoDesign.ScreenGutter, vertical = 22.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().safeContentPadding().imePadding(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painter = sequoBrandSymbolPainter(),
-                    contentDescription = appText(RiderText.AppName),
-                    modifier = Modifier.size(82.dp),
-                    contentScale = ContentScale.Fit,
-                )
-                RiderLanguageSwitch(language, onLanguageChange)
-            }
-
+            val viewportHeight = maxHeight
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = SequoDesign.SectionGap),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = viewportHeight)
+                    .padding(horizontal = SequoDesign.ScreenGutter, vertical = 20.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RiderAuthIllustration()
-                    Text(
-                        text = appText(RiderText.AuthTitle),
-                        modifier = Modifier.semantics { heading() },
-                        color = colors.onBackground,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = appText(RiderText.AuthDetail),
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Image(
+                            painter = sequoBrandSymbolPainter(),
+                            contentDescription = null,
+                            modifier = Modifier.size(52.dp),
+                            contentScale = ContentScale.Fit,
+                        )
+                        Text(
+                            text = appText(RiderText.AppName),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.primary,
+                        )
+                    }
+                    RiderLanguageSwitch(language, onLanguageChange)
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    errorMessage?.let {
-                        Text(it, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            color = colors.error, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    onRetrySavedSession?.let { retry ->
-                        SequoActionButton(onClick = retry, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
-                            Text(appText(if (isLoading) RiderText.SigningIn else RiderText.RetrySavedSession))
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                ) {
+                    RiderAuthIntro()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        errorMessage?.let { message ->
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                                color = colors.errorContainer,
+                                contentColor = colors.onErrorContainer,
+                            ) {
+                                Text(
+                                    text = message,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
                         }
-                    }
-                    RiderGoogleButton(
-                        enabled = !isLoading,
-                        showProgress = isLoading && onRetrySavedSession == null,
-                        onClick = onGoogleLogin,
-                    )
-                    if (onLocalDemo != null) {
-                        TextButton(onClick = onLocalDemo, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
-                            Text(appText(RiderText.ContinueLocalDemo))
+                        onRetrySavedSession?.let { retry ->
+                            SequoActionButton(onClick = retry, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
+                                Text(appText(if (isLoading) RiderText.SigningIn else RiderText.RetrySavedSession))
+                            }
                         }
-                    }
-                    TestAccountLoginEntry(
-                        available = testAccountsAvailable,
-                        onSignIn = onTestAccountLogin,
-                        french = language == AppLanguage.French,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (fixtureAccounts.isNotEmpty()) {
-                        Text(
-                            text = appText(RiderText.LocalFixtureAccounts),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
+                        RiderGoogleButton(
+                            enabled = !isLoading,
+                            showProgress = isLoading && onRetrySavedSession == null,
+                            onClick = onGoogleLogin,
+                        )
+                        RiderAppleComingSoonButton()
+                        TestAccountLoginEntry(
+                            available = testAccountsAvailable,
+                            onSignIn = onTestAccountLogin,
+                            french = language == AppLanguage.French,
+                            interactionEnabled = !isLoading,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Text(
-                            text = appText(RiderText.LocalFixtureDetail),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        fixtureAccounts.forEach { account ->
-                            SequoOutlineButton(
-                                onClick = { onFixtureLogin(account.key) },
-                                enabled = !isLoading,
+                        if (onLocalDemo != null) {
+                            TextButton(onClick = onLocalDemo, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.rider_auth_package),
+                                    contentDescription = null,
+                                    modifier = Modifier.padding(end = 8.dp).size(24.dp),
+                                )
+                                Text(appText(RiderText.ContinueLocalDemo))
+                            }
+                        }
+                        if (fixtureAccounts.isNotEmpty()) {
+                            Text(
+                                text = appText(RiderText.LocalFixtureAccounts),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text(account.label) }
+                            )
+                            Text(
+                                text = appText(RiderText.LocalFixtureDetail),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            fixtureAccounts.forEach { account ->
+                                SequoOutlineButton(
+                                    onClick = { onFixtureLogin(account.key) },
+                                    enabled = !isLoading,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text(account.label) }
+                            }
                         }
                     }
                 }
+
+                RiderAuthLegalLinks(language, Modifier.fillMaxWidth().padding(top = 12.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun RiderAuthIntro() {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Image(
+            painter = painterResource(Res.drawable.rider_auth_courier),
+            contentDescription = null,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+                .widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1.58f),
+            contentScale = ContentScale.Fit,
+        )
+        Text(
+            text = appText(RiderText.AuthTitle),
+            modifier = Modifier.semantics { heading() },
+            color = colors.onBackground,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = appText(RiderText.AuthDetail),
+            color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+    }
+}
+
+@Composable
+private fun RiderAuthLegalLinks(language: AppLanguage, modifier: Modifier = Modifier) {
+    val uriHandler = LocalUriHandler.current
+    val french = language == AppLanguage.French
+    var linkUnavailable by remember { mutableStateOf(false) }
+    fun openPolicy(path: String) {
+        linkUnavailable = runCatching { uriHandler.openUri("https://www.sequoservice.com$path") }.isFailure
+    }
+
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { openPolicy(if (french) "/confidentialite" else "/en/privacy") }) {
+                Text(appText(RiderText.AuthPrivacy))
+            }
+            TextButton(onClick = { openPolicy(if (french) "/conditions" else "/en/terms") }) {
+                Text(appText(RiderText.AuthTerms))
+            }
+        }
+        if (linkUnavailable) {
+            Text(
+                text = appText(RiderText.AuthLegalLinkUnavailable),
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }
@@ -188,31 +284,30 @@ fun RiderAuthScreen(
 @Composable
 private fun RiderLanguageSwitch(language: AppLanguage, onLanguageChange: (AppLanguage) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val english = language == AppLanguage.English
-    val next = if (english) AppLanguage.French else AppLanguage.English
-    val nextLabel = appText(if (english) RiderText.French else RiderText.English)
+    val groupLabel = appText(RiderText.Language)
     Surface(
-        onClick = { onLanguageChange(next) },
-        modifier = Modifier.width(82.dp).height(44.dp).semantics { contentDescription = nextLabel },
+        modifier = Modifier.semantics { contentDescription = groupLabel },
         shape = SequoDesign.NavItem,
-        color = colors.surface.copy(alpha = 0.88f),
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.68f)),
-        tonalElevation = 2.dp,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
-        Box(Modifier.padding(4.dp), contentAlignment = if (english) Alignment.CenterEnd else Alignment.CenterStart) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    RiderLanguageFlag(english = false, alpha = if (english) 0.36f else 1f)
+        Row(Modifier.selectableGroup().padding(3.dp)) {
+            listOf(AppLanguage.French, AppLanguage.English).forEach { option ->
+                val selected = option == language
+                val english = option == AppLanguage.English
+                val label = appText(if (english) RiderText.English else RiderText.French)
+                Surface(
+                    selected = selected,
+                    onClick = { onLanguageChange(option) },
+                    modifier = Modifier.size(44.dp).semantics { contentDescription = label },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) colors.surfaceContainerHigh else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, colors.outline) else null,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        RiderLanguageFlag(english, alpha = if (selected) 1f else 0.48f)
+                    }
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    RiderLanguageFlag(english = true, alpha = if (english) 1f else 0.36f)
-                }
-            }
-            Surface(
-                modifier = Modifier.size(36.dp), shape = RoundedCornerShape(12.dp), color = colors.surface,
-                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.34f)), shadowElevation = 2.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) { RiderLanguageFlag(english, alpha = 1f) }
             }
         }
     }
@@ -254,8 +349,8 @@ private fun RiderGoogleButton(enabled: Boolean, showProgress: Boolean, onClick: 
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-        shape = RoundedCornerShape(8.dp),
-        color = colors.surface.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surface,
         contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.72f)),
         tonalElevation = 1.dp,
@@ -285,34 +380,46 @@ private fun RiderGoogleButton(enabled: Boolean, showProgress: Boolean, onClick: 
 }
 
 @Composable
-private fun RiderAuthIllustration() {
+private fun RiderAppleComingSoonButton() {
     val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier.fillMaxWidth().height(166.dp),
-        contentAlignment = Alignment.Center,
+    Surface(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                disabled()
+            },
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surfaceContainerLow,
+        contentColor = colors.onSurfaceVariant,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.72f)),
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(0.74f).height(126.dp).rotate(-8f)
-                .background(colors.primary.copy(alpha = 0.09f), RoundedCornerShape(percent = 46)),
-        )
-        Icon(
-            painter = painterResource(Res.drawable.rider_auth_package),
-            contentDescription = null,
-            tint = colors.tertiary.copy(alpha = 0.58f),
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 14.dp).size(28.dp).rotate(-10f),
-        )
-        Icon(
-            painter = painterResource(Res.drawable.rider_auth_clock),
-            contentDescription = null,
-            tint = colors.primary.copy(alpha = 0.22f),
-            modifier = Modifier.align(Alignment.TopEnd).padding(end = 22.dp, top = 12.dp).size(28.dp),
-        )
-        Image(
-            painter = painterResource(Res.drawable.onboarding_rider_icon_large),
-            contentDescription = null,
-            modifier = Modifier.size(width = 300.dp, height = 166.dp),
-            contentScale = ContentScale.Fit,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
+            Icon(
+                painter = painterResource(Res.drawable.rider_auth_apple_icon),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = appText(RiderText.ContinueWithApple),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = appText(RiderText.AuthComingSoon),
+                    style = MaterialTheme.typography.labelSmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 
@@ -322,13 +429,13 @@ private fun BoxScope.RiderAuthBackgroundIcons() {
     Icon(
         painter = painterResource(Res.drawable.rider_auth_package),
         contentDescription = null,
-        tint = colors.primary.copy(alpha = 0.11f),
+        tint = colors.primary.copy(alpha = 0.08f),
         modifier = Modifier.align(Alignment.TopEnd).offset(x = 28.dp, y = 88.dp).rotate(14f).size(132.dp),
     )
     Icon(
         painter = painterResource(Res.drawable.rider_auth_scan),
         contentDescription = null,
-        tint = colors.tertiary.copy(alpha = 0.13f),
+        tint = colors.tertiary.copy(alpha = 0.10f),
         modifier = Modifier.align(Alignment.CenterStart).offset(x = (-26).dp, y = (-40).dp).rotate(-12f).size(92.dp),
     )
     Icon(

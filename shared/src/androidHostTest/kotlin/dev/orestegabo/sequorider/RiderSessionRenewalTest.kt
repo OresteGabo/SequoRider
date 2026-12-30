@@ -1,6 +1,9 @@
 package dev.orestegabo.sequorider
 
+import dev.orestegabo.sequorider.core.application.RiderApplicationApi
+import dev.orestegabo.sequorider.core.application.RiderApplicationRequest
 import dev.orestegabo.sequorider.core.auth.AuthApiClient
+import dev.orestegabo.sequorider.core.auth.hasRiderAccess
 import dev.orestegabo.sequorider.core.auth.AuthApiException
 import dev.orestegabo.sequorider.core.auth.AuthRepository
 import dev.orestegabo.sequorider.core.auth.AuthSession
@@ -26,6 +29,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.http.content.TextContent
 import io.ktor.serialization.kotlinx.json.json
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
@@ -36,31 +40,72 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlinx.serialization.json.Json
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class RiderSessionRenewalTest {
     @Test
-    fun unapprovedGoogleAccountReleasesDeviceForApprovedAccount() = runBlocking {
+    fun googleApplicantKeepsTheirOwnApplicationAcrossSessionRestore() = runBlocking {
         Fixture().use { fixture ->
             fixture.store.clear()
             fixture.secure.clearSession()
             fixture.googleRole = "CUSTOMER"
 
-            val denied = assertFailsWith<AuthApiException> { fixture.repository.loginWithGoogle("fixture-google-assertion") }
-            assertEquals(AuthUserMessage.RiderRoleRequired, denied.userMessage)
-            assertNull(fixture.store.session)
-            assertNull(fixture.secure.token)
+            val applicant = fixture.repository.loginWithGoogle("fixture-google-assertion")
+            assertFalse(applicant.hasRiderAccess())
+            assertEquals("google-refresh", fixture.secure.token)
+            assertEquals(applicant, fixture.store.getRememberedUser())
+            var submitted = false
+            fixture.client("google-access") { request ->
+                assertEquals("/api/partner-applications/rider/me", request.url.encodedPath)
+                assertEquals("Bearer google-access", request.headers[HttpHeaders.Authorization])
+                if (request.method == HttpMethod.Post) {
+                    assertEquals(
+                        Json.parseToJsonElement("""{"displayName":"Test Rider","city":"Lomé","neighborhood":"Tokoin","vehicleType":"Moto","acknowledged":true}"""),
+                        Json.parseToJsonElement((request.body as TextContent).text),
+                    )
+                    submitted = true
+                }
+                val state = if (submitted) "PENDING" else "NEW"
+                respond("""{"state":"$state","contactAvailable":true,"canAccessRiderWorkspace":false}""",
+                    headers = headersOf(HttpHeaders.ContentType, "application/json"))
+            }.use { client ->
+                val api = RiderApplicationApi(BaseUrl, client)
+                assertEquals("NEW", api.status().state)
+                val response = api.submit(RiderApplicationRequest("Test Rider", "Lomé", "Tokoin", "Moto", true))
+                assertEquals("PENDING", response.state)
+                assertFalse(response.canAccessRiderWorkspace)
+                assertEquals("PENDING", api.status().state)
+            }
+
+            Fixture(store = fixture.store, secure = fixture.secure).use { relaunched ->
+                relaunched.googleRole = "CUSTOMER"
+                assertEquals(applicant, relaunched.repository.restoreSavedSession())
+                assertEquals("google-access", relaunched.repository.requestSession("google-access").accessToken())
+            }
+            fixture.repository.logout()
             assertEquals(1, fixture.logouts.get())
+            assertNull(fixture.store.session)
+            assertNull(fixture.store.getRememberedUser())
+            assertNull(fixture.secure.token)
 
             fixture.googleRole = "COURIER"
             val rider = fixture.repository.loginWithGoogle("fixture-google-assertion")
-            assertEquals("google-rider", rider.id)
-            assertEquals("google-access", fixture.repository.requestSession("google-access").accessToken())
-            fixture.repository.logout()
-            assertEquals(2, fixture.logouts.get())
+            assertEquals(applicant.id, rider.id)
+            assertTrue(rider.hasRiderAccess())
+        }
+    }
+
+    @Test
+    fun approvedGoogleWorkspaceStillEndsIfCourierRoleIsRemoved() = runBlocking {
+        Fixture().use { fixture ->
+            assertTrue(fixture.repository.loginWithGoogle("fixture-google-assertion").hasRiderAccess())
+            fixture.googleRole = "CUSTOMER"
+            val denied = assertFailsWith<AuthApiException> { fixture.repository.restoreSavedSession() }
+            assertEquals(AuthUserMessage.RiderRoleRequired, denied.userMessage)
             assertNull(fixture.store.session)
-            assertNull(fixture.store.getRememberedUser())
             assertNull(fixture.secure.token)
         }
     }
@@ -174,6 +219,8 @@ class RiderSessionRenewalTest {
                 assertEquals(List(2) { "read completed" }, results)
                 assertEquals(2, expiredReads.get())
                 assertEquals(2, renewedReads.get())
+                assertEquals("expired-access", fixture.repository.workspaceOrigin("rider-first"))
+                assertNull(fixture.repository.workspaceOrigin("different-account"))
                 assertEquals(1, fixture.refreshes.get())
                 assertEquals("renewed-refresh", fixture.secure.token)
             }
