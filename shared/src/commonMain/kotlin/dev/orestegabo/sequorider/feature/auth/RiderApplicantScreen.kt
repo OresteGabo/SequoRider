@@ -77,6 +77,7 @@ internal data class RiderApplicantProgress(
     val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
     val verificationSites: List<RiderVerificationSite> = emptyList(),
     val inPersonVisit: RiderInPersonVisit? = null,
+    val displayName: String? = null,
 )
 
 internal data class RiderApplicantDraft(
@@ -127,7 +128,7 @@ internal fun RiderApplicantScreen(
         }?.takeIf { stage == RiderApplicantStage.PENDING }
         val showOfficeStep = (choosingOffice && verification != null) || (visit != null && visit.reference != deferredVisitReference)
         val photoStep = verification?.takeIf { visit == null && !choosingOffice && it.id != deferredVerificationId }
-        val screenInsets = if (showApplicantForm) {
+        val screenInsets = if (showApplicantForm || photoStep != null) {
             Modifier.safeDrawingPadding()
         } else Modifier.safeContentPadding()
         BoxWithConstraints(
@@ -177,6 +178,7 @@ internal fun RiderApplicantScreen(
                             }
                         },
                         modifier = Modifier.widthIn(max = 510.dp).fillMaxSize(),
+                        applicantName = status.displayName,
                     )
                 }
             } else if (showApplicantForm) {

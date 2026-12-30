@@ -99,6 +99,7 @@ internal data class RiderApplicationResponse(
     val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
     val verificationSites: List<RiderVerificationSite> = emptyList(),
     val verification: RiderVerification? = null,
+    val displayName: String? = null,
 )
 
 @Serializable

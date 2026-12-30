@@ -2555,6 +2555,7 @@ private fun RiderApplicationResponse.toProgress(): RiderApplicantProgress =
         reviewRequests = reviewRequests,
         verificationSites = verificationSites,
         inPersonVisit = verification?.visit?.takeIf { verification.method == RiderVerificationMethod.IN_PERSON },
+        displayName = displayName,
     )
 
 private fun RiderApplicantProgress.recordsReply(requestId: String): Boolean =
