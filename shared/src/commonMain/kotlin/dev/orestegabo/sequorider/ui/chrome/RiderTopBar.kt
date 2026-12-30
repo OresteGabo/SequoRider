@@ -70,7 +70,6 @@ internal fun RiderHomeTopBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    var menuOpen by remember { mutableStateOf(false) }
 
     Surface(modifier = modifier.fillMaxWidth(), color = colors.surface) {
         Column {
@@ -78,36 +77,7 @@ internal fun RiderHomeTopBar(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(riderMenuIcon, contentDescription = appText(RiderText.NavigationMenu))
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(RiderSection.ActiveRoute.label()) },
-                            leadingIcon = { Icon(RiderSection.ActiveRoute.navigationIcon(), contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onActiveRoute()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(RiderSection.History.label()) },
-                            leadingIcon = { Icon(RiderSection.History.navigationIcon(), contentDescription = null) },
-                            onClick = {
-                                menuOpen = false
-                                onHistory()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(appText(RiderText.OfflineRoutePilot)) },
-                            onClick = {
-                                menuOpen = false
-                                onOfflinePilot()
-                            },
-                        )
-                    }
-                }
+                RiderWorkspaceMenu(onActiveRoute, onHistory, onOfflinePilot)
                 RiderProfileButton(displayName, onAccount)
                 Text(
                     text = appText(RiderText.AppName),
@@ -137,6 +107,45 @@ internal fun RiderHomeTopBar(
 }
 
 @Composable
+internal fun RiderWorkspaceMenu(
+    onActiveRoute: () -> Unit,
+    onHistory: () -> Unit,
+    onOfflinePilot: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menuOpen = true }) {
+            Icon(riderMenuIcon, contentDescription = appText(RiderText.NavigationMenu))
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text(RiderSection.ActiveRoute.label()) },
+                leadingIcon = { Icon(RiderSection.ActiveRoute.navigationIcon(), contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onActiveRoute()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(RiderSection.History.label()) },
+                leadingIcon = { Icon(RiderSection.History.navigationIcon(), contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onHistory()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(appText(RiderText.OfflineRoutePilot)) },
+                onClick = {
+                    menuOpen = false
+                    onOfflinePilot()
+                },
+            )
+        }
+    }
+}
+
+@Composable
 internal fun RiderWorkspaceTopBar(
     title: RiderText,
     displayName: String?,
@@ -149,6 +158,8 @@ internal fun RiderWorkspaceTopBar(
     onAccount: () -> Unit,
     onHideKeyboard: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    leadingContent: (@Composable () -> Unit)? = null,
+    showDivider: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val fontScale = LocalDensity.current.fontScale
@@ -170,12 +181,12 @@ internal fun RiderWorkspaceTopBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RiderProfileButton(displayName, onAccount)
+                    if (leadingContent != null) leadingContent() else RiderProfileButton(displayName, onAccount)
                     Text(
                         text = appText(title),
                         modifier = Modifier.weight(1f).semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
-                        color = colors.primary,
+                        color = if (leadingContent != null) colors.onSurface else colors.primary,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -192,6 +203,9 @@ internal fun RiderWorkspaceTopBar(
                     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.CenterEnd) {
                         availability()
                     }
+                }
+                if (showDivider) {
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
                 }
             }
         }

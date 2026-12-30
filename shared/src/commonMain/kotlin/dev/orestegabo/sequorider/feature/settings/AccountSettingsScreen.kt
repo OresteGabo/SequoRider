@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.core.auth.CurrentUser
 import dev.orestegabo.sequorider.core.network.NetworkConfig
 import dev.orestegabo.sequorider.model.RiderAvailability
 import dev.orestegabo.sequorider.model.RiderNotification
@@ -56,10 +58,15 @@ import dev.orestegabo.sequorider.model.RiderNotificationEventType
 import dev.orestegabo.sequorider.model.RiderNotificationPreference
 import dev.orestegabo.sequorider.model.RiderNotificationSeverity
 import dev.orestegabo.sequorider.model.RiderProfile
+import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.model.RiderWorkAvailability
+import dev.orestegabo.sequorider.ui.chrome.navigationIcon
 import dev.orestegabo.sequorider.ui.components.RiderEmptyState
 import dev.orestegabo.sequorider.ui.components.RiderKeyValueRow
 import dev.orestegabo.sequorider.ui.components.RiderStatusPill
+import org.jetbrains.compose.resources.painterResource
+import sequorider.shared.generated.resources.Res
+import sequorider.shared.generated.resources.rider_auth_google_icon
 
 private enum class AccountPanel(val title: RiderText) {
     Profile(RiderText.AccountProfile),
@@ -72,7 +79,12 @@ private enum class AccountPanel(val title: RiderText) {
 @Composable
 fun AccountSettingsScreen(
     profile: RiderProfile,
+    account: CurrentUser?,
     workAvailability: RiderWorkAvailability?,
+    availabilityWriteFailed: Boolean,
+    onHistory: () -> Unit,
+    onZones: () -> Unit,
+    onEarnings: () -> Unit,
     language: AppLanguage,
     onLanguageChange: (AppLanguage) -> Unit,
     notifications: List<RiderNotification>,
@@ -102,26 +114,68 @@ fun AccountSettingsScreen(
 ) {
     var panel by remember(profile.riderId) { mutableStateOf<AccountPanel?>(null) }
     var languageOpen by remember { mutableStateOf(false) }
-    var supportOpen by remember { mutableStateOf(false) }
+    var appearanceOpen by remember { mutableStateOf(false) }
+    var supportLinkFailed by remember { mutableStateOf(false) }
+    val appearance = LocalRiderAppearance.current
+    val uriHandler = LocalUriHandler.current
+    val english = language == AppLanguage.English
+    fun openSupportPage(path: String) {
+        supportLinkFailed = runCatching { uriHandler.openUri("https://www.sequoservice.com$path") }.isFailure
+    }
     LaunchedEffect(openInboxRequest, profile.riderId) {
         if (openInboxRequest > 0) panel = AccountPanel.Inbox
     }
 
     val languageLabel = if (language == AppLanguage.English) RiderText.English else RiderText.French
     val notificationsEnabled = !notificationsLoading && !notificationsOffline && !notificationsAccessDenied && !notificationWriteInProgress
-    val unreadCount = notifications.count { it.showsUnreadBadge }
-    val availabilityLabel = profile.availability?.label()
-    val availability = availabilityLabel ?: appText(workAvailability.workStatusText())
-    val reference = profile.publicReference?.takeIf(String::isNotBlank) ?: profile.riderId
+    val availability = profile.availability?.label() ?: appText(workAvailability.workStatusText())
+    val reference = profile.publicReference?.takeIf(String::isNotBlank)
+    val email = account?.email?.takeIf(String::isNotBlank)
+    val phone = account?.phoneNumber?.takeIf(String::isNotBlank)
+    val provider = when (account?.provider?.trim()?.uppercase()) {
+        "GOOGLE" -> "Google"
+        "APPLE" -> "Apple"
+        "FACEBOOK" -> "Facebook"
+        "EMAIL" -> "Sequo"
+        else -> null
+    }
 
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(start = SequoDesign.ScreenGutter, end = SequoDesign.ScreenGutter, top = 4.dp, bottom = 16.dp),
+        contentPadding = PaddingValues(
+            start = SequoDesign.ScreenGutter,
+            end = SequoDesign.ScreenGutter,
+            top = SequoDesign.SectionGap,
+            bottom = 24.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
     ) {
         item {
-            RiderProfileCard(profile.displayName, reference, availability, compactStatus = availabilityLabel != null) {
-                panel = AccountPanel.Profile
+            RiderProfileCard(
+                name = profile.displayName,
+                contact = email ?: phone ?: reference,
+                zone = profile.serviceZone.takeIf(String::isNotBlank),
+                provider = provider,
+                onOpen = { panel = AccountPanel.Profile },
+            )
+        }
+        if (availabilityWriteFailed) {
+            item {
+                Text(
+                    text = appText(RiderText.HomeAvailabilityError),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+        item {
+            RiderSettingsGroup(appText(RiderText.AccountActivity)) {
+                RiderSettingsRow(RiderSection.History.navigationIcon(), appText(RiderText.AccountTripHistory), onClick = onHistory)
+                RiderSettingsDivider()
+                RiderSettingsRow(RiderSection.ActiveRoute.navigationIcon(), appText(RiderText.HomeZones), onClick = onZones)
+                RiderSettingsDivider()
+                RiderSettingsRow(RiderSection.Payout.navigationIcon(), appText(RiderText.AccountEarnings), onClick = onEarnings)
             }
         }
         item {
@@ -129,25 +183,33 @@ fun AccountSettingsScreen(
                 RiderSettingsRow(RiderSettingsIcons.Language, appText(RiderText.Language), value = appText(languageLabel)) {
                     languageOpen = true
                 }
-            }
-        }
-        item {
-            RiderSettingsGroup(appText(RiderText.Notifications)) {
-                RiderSettingsRow(RiderSettingsIcons.Inbox, appText(RiderText.NotificationInbox),
-                    value = unreadCount.takeIf { it > 0 }?.toString()) { panel = AccountPanel.Inbox }
                 RiderSettingsDivider()
-                RiderSettingsRow(RiderSettingsIcons.Bell, appText(RiderText.NotificationPreferences)) {
+                RiderSettingsRow(RiderSettingsIcons.Bell, appText(RiderText.Notifications)) {
                     panel = AccountPanel.NotificationSettings
+                }
+                RiderSettingsDivider()
+                RiderSettingsRow(RiderSettingsIcons.Appearance, appText(RiderText.Appearance), value = appText(appearance.selected.label)) {
+                    appearanceOpen = true
                 }
             }
         }
         item {
-            RiderSettingsGroup {
-                RiderSettingsRow(RiderSettingsIcons.Support, appText(RiderText.Support)) { supportOpen = true }
+            RiderSettingsGroup(appText(RiderText.Support)) {
+                RiderSettingsRow(RiderSettingsIcons.Help, appText(RiderText.AccountHelp)) {
+                    openSupportPage(if (english) "/en/help" else "/aide")
+                }
+                RiderSettingsDivider()
+                RiderSettingsRow(RiderSettingsIcons.Support, appText(RiderText.AccountContact)) {
+                    openSupportPage(if (english) "/en/contact" else "/contact")
+                }
                 RiderSettingsDivider()
                 if (pendingAdminLoginRequestCount > 0) {
-                    RiderSettingsRow(RiderSettingsIcons.Shield, appText(RiderText.AdminLoginRequests),
-                        value = pendingAdminLoginRequestCount.toString(), onClick = onAdminLoginRequestsClick)
+                    RiderSettingsRow(
+                        RiderSettingsIcons.Shield,
+                        appText(RiderText.AdminLoginRequests),
+                        value = pendingAdminLoginRequestCount.toString(),
+                        onClick = onAdminLoginRequestsClick,
+                    )
                     RiderSettingsDivider()
                 }
                 RiderSettingsRow(RiderSettingsIcons.Build, appText(RiderText.ReleaseBuild)) { panel = AccountPanel.Build }
@@ -155,8 +217,13 @@ fun AccountSettingsScreen(
         }
         item {
             RiderSettingsGroup {
-                RiderSettingsRow(RiderSettingsIcons.Exit, appText(exitLabel), destructive = true, enabled = exitEnabled,
-                    onClick = onExitAccount)
+                RiderSettingsRow(
+                    RiderSettingsIcons.Exit,
+                    appText(exitLabel),
+                    destructive = true,
+                    enabled = exitEnabled,
+                    onClick = onExitAccount,
+                )
             }
         }
     }
@@ -167,7 +234,17 @@ fun AccountSettingsScreen(
             languageOpen = false
         }
     }
-    if (supportOpen) RiderSupportDialog(onClose = { supportOpen = false })
+    if (appearanceOpen) RiderAppearanceDialog(onClose = { appearanceOpen = false })
+    if (supportLinkFailed) {
+        AlertDialog(
+            onDismissRequest = { supportLinkFailed = false },
+            title = { Text(appText(RiderText.Support)) },
+            text = { Text(appText(RiderText.RiderSupportLinkUnavailable)) },
+            confirmButton = {
+                TextButton(onClick = { supportLinkFailed = false }) { Text(appText(RiderText.Dismiss)) }
+            },
+        )
+    }
 
     panel?.let { activePanel ->
         ModalBottomSheet(onDismissRequest = { panel = null },
@@ -189,7 +266,10 @@ fun AccountSettingsScreen(
                     AccountPanel.Profile -> item {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text(profile.displayName, style = MaterialTheme.typography.titleMedium)
-                            Text(reference, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            email?.let { RiderKeyValueRow(appText(RiderText.AccountEmail), it) }
+                            phone?.let { RiderKeyValueRow(appText(RiderText.AccountPhone), it) }
+                            provider?.let { RiderKeyValueRow(appText(RiderText.AccountProvider), it) }
+                            reference?.let { RiderKeyValueRow(appText(RiderText.AccountReference), it) }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(appText(RiderText.AccountWorkStatus), style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -285,7 +365,13 @@ fun AccountSettingsScreen(
 }
 
 @Composable
-private fun RiderProfileCard(name: String, reference: String, availability: String, compactStatus: Boolean, onOpen: () -> Unit) {
+private fun RiderProfileCard(
+    name: String,
+    contact: String?,
+    zone: String?,
+    provider: String?,
+    onOpen: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val openLabel = appText(RiderText.AccountProfile)
     val initials = remember(name) {
@@ -295,37 +381,66 @@ private fun RiderProfileCard(name: String, reference: String, availability: Stri
             if (letters.size > 1) append(letters.last().uppercase())
         }.ifEmpty { "S" }
     }
-    Surface(modifier = Modifier.fillMaxWidth(), shape = SequoDesign.CardShape, color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f))) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = SequoDesign.CardShape,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+    ) {
         Column(Modifier.clickable(onClickLabel = openLabel, role = Role.Button, onClick = onOpen)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp).background(colors.primaryContainer, CircleShape).clearAndSetSemantics {},
-                    contentAlignment = Alignment.Center) {
-                    Text(initials, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+            Row(
+                Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(56.dp).background(colors.primaryContainer, RoundedCornerShape(16.dp)).clearAndSetSemantics {},
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(initials, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                         color = colors.onPrimaryContainer, maxLines = 1)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(reference, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (contact != null) {
+                        Text(contact, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (zone != null) {
+                        Text(zone, style = MaterialTheme.typography.labelMedium, color = colors.primary,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                Box(Modifier.size(28.dp).background(colors.surfaceContainer, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(RiderSettingsIcons.Chevron, null, modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
-                }
+                Icon(RiderSettingsIcons.Chevron, null, modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
             }
-            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.55f))
-            if (compactStatus) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(appText(RiderText.AccountWorkStatus), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            if (provider != null) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.55f))
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(appText(RiderText.AccountProvider), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant)
-                    RiderStatusPill(availability)
+                    Surface(shape = CircleShape, color = colors.surfaceContainerLow) {
+                        Row(
+                            Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (provider == "Google") {
+                                Icon(
+                                    painterResource(Res.drawable.rider_auth_google_icon),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp),
+                                    tint = Color.Unspecified,
+                                )
+                            }
+                            Text(provider, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
-            } else {
-                Text(availability, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
     }

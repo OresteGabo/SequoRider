@@ -4,6 +4,8 @@ import Shared
 import GoogleSignIn
 
 struct ComposeView: UIViewControllerRepresentable {
+    @Binding var appearance: ColorScheme?
+
     func makeUIViewController(context: Self.Context) -> UIViewController {
         MainViewControllerKt.MainViewController(
             onGoogleSignIn: { complete in
@@ -13,6 +15,13 @@ struct ComposeView: UIViewControllerRepresentable {
             },
             onGoogleSignOut: {
                 GoogleSignInPresenter.signOut()
+            },
+            onAppearanceChanged: { preference in
+                switch preference {
+                case .light: appearance = .light
+                case .dark: appearance = .dark
+                default: appearance = nil
+                }
             }
         )
     }
@@ -100,8 +109,11 @@ private enum GoogleSignInPresenter {
 }
 
 struct ContentView: View {
+    @State private var appearance: ColorScheme?
+
     var body: some View {
-        ComposeView()
+        ComposeView(appearance: $appearance)
             .ignoresSafeArea()
+            .preferredColorScheme(appearance)
     }
 }

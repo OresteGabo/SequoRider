@@ -299,6 +299,30 @@ internal val riderSolidWalletIcon = ImageVector.Builder(
     close()
 }.build()
 
+internal val riderSolidAccountIcon = ImageVector.Builder(
+    name = "Rider.SolidAccount",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).path(fill = SolidColor(Color.Black)) {
+    moveTo(16.2f, 7.3f)
+    curveTo(16.2f, 9.6f, 14.3f, 11.5f, 12f, 11.5f)
+    curveTo(9.7f, 11.5f, 7.8f, 9.6f, 7.8f, 7.3f)
+    curveTo(7.8f, 5f, 9.7f, 3.1f, 12f, 3.1f)
+    curveTo(14.3f, 3.1f, 16.2f, 5f, 16.2f, 7.3f)
+    close()
+    moveTo(4.5f, 20.3f)
+    verticalLineTo(18.9f)
+    curveTo(4.5f, 15.4f, 7.7f, 12.9f, 12f, 12.9f)
+    curveTo(16.3f, 12.9f, 19.5f, 15.4f, 19.5f, 18.9f)
+    verticalLineTo(20.3f)
+    quadTo(19.5f, 21f, 18.8f, 21f)
+    horizontalLineTo(5.2f)
+    quadTo(4.5f, 21f, 4.5f, 20.3f)
+    close()
+}.build()
+
 private val accountIcon = riderOutlineIcon("Rider.Account") {
     moveTo(15.7f, 7.8f)
     curveTo(15.7f, 9.8f, 14.1f, 11.4f, 12f, 11.4f)

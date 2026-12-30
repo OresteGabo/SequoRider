@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -59,6 +60,12 @@ class MainActivity : ComponentActivity() {
                         throw cancelled
                     } catch (_: Exception) {
                         Log.w(GoogleSignInTag, "Could not clear Google credential state.")
+                    }
+                },
+                onAppearanceChanged = { _, darkTheme ->
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !darkTheme
+                        isAppearanceLightNavigationBars = !darkTheme
                     }
                 },
             )

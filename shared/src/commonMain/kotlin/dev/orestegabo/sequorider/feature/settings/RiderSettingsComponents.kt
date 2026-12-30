@@ -1,5 +1,6 @@
 package dev.orestegabo.sequorider.feature.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -32,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
 
@@ -39,10 +42,15 @@ import dev.orestegabo.sequo.design.SequoDesign
 internal fun RiderSettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) {
-            Text(title, modifier = Modifier.padding(start = 6.dp).semantics { heading() }, style = MaterialTheme.typography.labelLarge,
+            Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Surface(modifier = Modifier.fillMaxWidth(), shape = SequoDesign.CardShape, color = MaterialTheme.colorScheme.surface) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = SequoDesign.CardShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        ) {
             Column(content = content)
         }
     }
@@ -71,16 +79,21 @@ internal fun RiderSettingsRow(
     }
     val interaction = if (onClick == null) Modifier else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     Row(
-        Modifier.fillMaxWidth().then(interaction).heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().then(interaction).heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SettingsMark(icon, destructive = destructive)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = color)
-            if (value != null) {
-                Text(value, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            }
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = color)
+        if (value != null) {
+            Text(
+                text = value,
+                modifier = Modifier.widthIn(max = 104.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         if (onClick != null && !destructive) {
             Icon(RiderSettingsIcons.Chevron, contentDescription = null,
@@ -149,6 +162,18 @@ internal object RiderSettingsIcons {
         quadTo(20f, 20f, 16f, 20f); lineTo(12f, 20f)
         moveTo(4f, 11f); lineTo(7f, 11f); lineTo(7f, 16f); lineTo(4f, 16f); close()
         moveTo(20f, 11f); lineTo(17f, 11f); lineTo(17f, 16f); lineTo(20f, 16f)
+    }
+    val Help = settingsIcon("Help") {
+        moveTo(21f, 12f); curveTo(21f, 17f, 17f, 21f, 12f, 21f); curveTo(7f, 21f, 3f, 17f, 3f, 12f)
+        curveTo(3f, 7f, 7f, 3f, 12f, 3f); curveTo(17f, 3f, 21f, 7f, 21f, 12f); close()
+        moveTo(9f, 9.5f); curveTo(9f, 6.2f, 15f, 6.2f, 15f, 9.5f)
+        curveTo(15f, 11.6f, 12f, 11.3f, 12f, 14f)
+        moveTo(12f, 17f); lineTo(12f, 17.1f)
+    }
+    val Appearance = settingsIcon("Appearance") {
+        moveTo(20.8f, 14f); curveTo(19.8f, 18f, 16.3f, 21f, 12f, 21f)
+        curveTo(7f, 21f, 3f, 17f, 3f, 12f); curveTo(3f, 7.7f, 6f, 4.2f, 10f, 3.2f)
+        curveTo(8f, 10f, 14f, 16f, 20.8f, 14f); close()
     }
     val Shield = settingsIcon("Account security") {
         moveTo(12f, 3f); lineTo(19f, 5.7f); lineTo(19f, 11f)

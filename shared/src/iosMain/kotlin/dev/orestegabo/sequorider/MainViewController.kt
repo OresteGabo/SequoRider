@@ -3,6 +3,7 @@ package dev.orestegabo.sequorider
 import androidx.compose.ui.window.ComposeUIViewController
 import dev.orestegabo.sequorider.core.auth.GoogleSignInFailureReason
 import dev.orestegabo.sequorider.core.auth.GoogleSignInResult
+import dev.orestegabo.sequorider.feature.settings.RiderAppearance
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
@@ -11,6 +12,7 @@ fun MainViewController(
         complete(GoogleSignInResult.Failure(GoogleSignInFailureReason.NotConfigured))
     },
     onGoogleSignOut: () -> Unit = {},
+    onAppearanceChanged: (RiderAppearance) -> Unit = {},
 ) = ComposeUIViewController {
     App(
         onGoogleSignIn = {
@@ -23,5 +25,6 @@ fun MainViewController(
             }
         },
         onGoogleSignOut = { onGoogleSignOut() },
+        onAppearanceChanged = { appearance, _ -> onAppearanceChanged(appearance) },
     )
 }

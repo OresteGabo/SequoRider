@@ -124,6 +124,7 @@ internal fun RiderBottomBar(
                                         homeStyle && section == RiderSection.Home && selected -> riderSolidHomeIcon
                                         workspaceStyle && section == RiderSection.Missions && selected -> riderSolidClipboardIcon
                                         workspaceStyle && section == RiderSection.Payout && selected -> riderSolidWalletIcon
+                                        workspaceStyle && section == RiderSection.Account && selected -> riderSolidAccountIcon
                                         (homeStyle || workspaceStyle) && section == RiderSection.Missions -> riderClipboardIcon
                                         selected && !usesPill && section == RiderSection.Missions -> riderSolidParcelIcon
                                         else -> section.navigationIcon()

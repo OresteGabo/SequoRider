@@ -122,6 +122,7 @@ import dev.orestegabo.sequorider.ui.chrome.RiderBottomBar
 import dev.orestegabo.sequorider.ui.chrome.RiderBottomBarAppearance
 import dev.orestegabo.sequorider.ui.chrome.RiderHomeTopBar
 import dev.orestegabo.sequorider.ui.chrome.RiderTopBar
+import dev.orestegabo.sequorider.ui.chrome.RiderWorkspaceMenu
 import dev.orestegabo.sequorider.ui.chrome.RiderWorkspaceTopBar
 import dev.orestegabo.sequorider.ui.chrome.label
 import dev.orestegabo.sequorider.ui.history.HistoryScreen
@@ -832,6 +833,7 @@ fun SequoRiderShell(
     val viewingHome = currentSection == RiderSection.Home
     val viewingCourses = currentSection == RiderSection.Missions && selectedOffer == null
     val viewingPayout = currentSection == RiderSection.Payout
+    val viewingProfile = currentSection == RiderSection.Account
     val viewingHistory = currentSection == RiderSection.History || (viewingCourses && coursesTab == CoursesTab.Completed)
     val viewingEarnings = courierWorkspace && (viewingHome || viewingHistory || viewingPayout)
     var activityNow by remember { mutableStateOf(Clock.System.now()) }
@@ -1301,7 +1303,7 @@ fun SequoRiderShell(
             // The header and navigation own their vertical insets, as in Sequo.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                val workspaceHeader = viewingCourses || viewingPayout
+                val workspaceHeader = viewingCourses || viewingPayout || viewingProfile
                 val headerBackground = if (workspaceHeader) Modifier.background(colors.surface) else Modifier
                 Box(headerBackground.statusBarsPadding()) {
                     if (viewingHome) {
@@ -1319,8 +1321,21 @@ fun SequoRiderShell(
                             onOfflinePilot = { offlinePilotOpen = true },
                         )
                     } else if (workspaceHeader) {
+                        val profileMenu: (@Composable () -> Unit)? = if (viewingProfile) {
+                            {
+                                RiderWorkspaceMenu(
+                                    onActiveRoute = ::openActiveRoute,
+                                    onHistory = ::openHistory,
+                                    onOfflinePilot = { offlinePilotOpen = true },
+                                )
+                            }
+                        } else null
                         RiderWorkspaceTopBar(
-                            title = if (viewingPayout) RiderText.EarningsTitle else RiderText.CoursesTitle,
+                            title = when {
+                                viewingProfile -> RiderText.NavProfile
+                                viewingPayout -> RiderText.EarningsTitle
+                                else -> RiderText.CoursesTitle
+                            },
                             displayName = profile.displayName,
                             online = offersEnabled && !missionsOffline && networkAvailable != false,
                             availabilityEnabled = canChangeAvailability,
@@ -1330,12 +1345,18 @@ fun SequoRiderShell(
                             onNotifications = ::openNotifications,
                             onAccount = { openSection(RiderSection.Account) },
                             onHideKeyboard = hideKeyboard,
+                            leadingContent = profileMenu,
+                            showDivider = viewingProfile,
                         )
                     } else {
                         RiderTopBar(
                             sectionTitle = if (showOfferLayout) appText(RiderText.OfferNewTitle) else currentSection.label(),
                             onBack = goBack.takeIf { backDestination != null },
-                            backLabel = if (backDestination == RiderSection.Home) RiderText.BackToHome else RiderText.BackToMissions,
+                            backLabel = when (backDestination) {
+                                RiderSection.Home -> RiderText.BackToHome
+                                RiderSection.Account -> RiderText.BackToProfile
+                                else -> RiderText.BackToMissions
+                            },
                             missionOffer = showOfferLayout,
                             activeRoute = currentSection == RiderSection.ActiveRoute,
                             history = currentSection == RiderSection.History,
@@ -1364,7 +1385,7 @@ fun SequoRiderShell(
                             if (relayDeposit) RiderBottomBarAppearance.RelayDeposit else RiderBottomBarAppearance.SectionPill
                         }
                         currentSection == RiderSection.History -> RiderBottomBarAppearance.SectionPill
-                        viewingCourses || viewingPayout -> RiderBottomBarAppearance.Workspace
+                        viewingCourses || viewingPayout || viewingProfile -> RiderBottomBarAppearance.Workspace
                         else -> RiderBottomBarAppearance.Standard
                     }
                     RiderBottomBar(
@@ -1569,7 +1590,12 @@ fun SequoRiderShell(
                         )
                         RiderSection.Account -> AccountSettingsScreen(
                             profile = profile,
+                            account = signedInUser.takeUnless { useLocalDemo },
                             workAvailability = workAvailability,
+                            availabilityWriteFailed = availabilityWriteFailed,
+                            onHistory = ::openHistory,
+                            onZones = { zonesOpen = true },
+                            onEarnings = { openSection(RiderSection.Payout) },
                             language = language,
                             onLanguageChange = ::changeLanguage,
                             notifications = notifications,
