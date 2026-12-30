@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.platform.formatRiderHistoryTime
@@ -43,8 +45,13 @@ import sequorider.shared.generated.resources.rider_application_waiting_sticker
 internal fun RiderApplicantStatusCard(
     status: RiderApplicantProgress,
     isRefreshing: Boolean,
+    busy: Boolean,
     errorMessage: String?,
+    sendingRequestId: String?,
+    replyFailure: Pair<String, RiderApplicantReplyProblem>?,
+    onReply: (String, RiderApplicationReply) -> Unit,
     onRefresh: () -> Unit,
+    onOpenWorkspace: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val stage = status.stage
@@ -53,6 +60,7 @@ internal fun RiderApplicantStatusCard(
     val provisioned = stage == RiderApplicantStage.ALREADY_PROVISIONED
     val rejected = stage == RiderApplicantStage.REJECTED
     val checkAccess = approved || provisioned
+    val actionRequired = pending && status.reviewRequests.any { it.respondedAt == null }
     val language = LocalAppLanguage.current
     val submissionTime = parseRiderHistoryInstant(status.submittedAt)?.let { formatRiderHistoryTime(it, language) }
     val decisionTime = parseRiderHistoryInstant(status.updatedAt)?.let { formatRiderHistoryTime(it, language) }
@@ -81,7 +89,11 @@ internal fun RiderApplicantStatusCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(RiderMissionIcons.Clock, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(applicantText("In review", "En cours d’examen"), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (actionRequired) applicantText("Reply needed", "Réponse attendue")
+                        else applicantText("In review", "En cours d’examen"),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
         } else {
@@ -99,13 +111,33 @@ internal fun RiderApplicantStatusCard(
         }
         ApplicantTitle(overview.title, textAlign = TextAlign.Center)
         Text(
-            overview.detail,
+            if (actionRequired) applicantText(
+                "Read the request from Sequo below and send your reply.",
+                "Consultez la demande de Sequo ci-dessous et envoyez votre réponse.",
+            ) else if (status.canAccessWorkspace) applicantText(
+                "Your Rider workspace is ready.", "Votre espace livreur est prêt.",
+            ) else overview.detail,
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
     }
 
+    status.decisionMessage?.takeIf(String::isNotBlank)?.let { message ->
+        ApplicantPanel {
+            Text(applicantText("Message from Sequo", "Message de Sequo"), style = MaterialTheme.typography.titleMedium)
+            Text(message, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    ApplicantFeedback(errorMessage)
+    if (status.canAccessWorkspace) {
+        SequoActionButton(onClick = onOpenWorkspace, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Text(if (isRefreshing) applicantText("Checking…", "Vérification…") else applicantText("Open Rider workspace", "Ouvrir l’espace livreur"))
+        }
+    } else {
+        ApplicantRefresh(isRefreshing, checkAccess, onRefresh, enabled = !busy)
+    }
+    RiderApplicantReviewCards(status.reviewRequests, pending, busy, sendingRequestId, replyFailure, onReply)
     if (!provisioned) {
         ApplicantPanel {
             Text(applicantText("Application progress", "Suivi de la candidature"),
@@ -118,6 +150,7 @@ internal fun RiderApplicantStatusCard(
             val reviewLabel = when {
                 approved -> applicantText("Application approved", "Candidature approuvée")
                 rejected -> applicantText("Application declined", "Candidature refusée")
+                actionRequired -> applicantText("Waiting for your reply", "En attente de votre réponse")
                 else -> applicantText("Awaiting review", "En attente d’examen")
             }
             ApplicantTimelineRow(
@@ -144,8 +177,6 @@ internal fun RiderApplicantStatusCard(
             }
         }
     }
-    ApplicantFeedback(errorMessage)
-    ApplicantRefresh(isRefreshing, checkAccess, onRefresh)
 }
 
 @Composable

@@ -42,6 +42,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.orestegabo.sequorider.core.application.RiderApplicationApi
+import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.core.application.RiderApplicationRequest
 import dev.orestegabo.sequorider.core.application.RiderApplicationResponse
 import dev.orestegabo.sequorider.core.auth.AuthApiClient
@@ -90,6 +91,7 @@ import dev.orestegabo.sequorider.core.network.defaultNetworkJson
 import dev.orestegabo.sequorider.model.PayoutSummary
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantDraft
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantProgress
+import dev.orestegabo.sequorider.feature.auth.RiderApplicantReplyProblem
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantScreen
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantStage
 import dev.orestegabo.sequorider.feature.auth.RiderAuthScreen
@@ -203,6 +205,8 @@ fun SequoRiderShell(
     var applicantRefreshing by remember(riderSession) { mutableStateOf(false) }
     var applicantSubmitting by remember(riderSession) { mutableStateOf(false) }
     var applicantError by remember(riderSession) { mutableStateOf<RiderText?>(null) }
+    var applicantReplyId by remember(riderSession) { mutableStateOf<String?>(null) }
+    var applicantReplyFailure by remember(riderSession) { mutableStateOf<Pair<String, RiderApplicantReplyProblem>?>(null) }
     val missionRepository = remember(signedInUser, riderSession, useLocalDemo) {
         if (!useLocalDemo) {
             NetworkRiderMissionRepository(
@@ -334,25 +338,22 @@ fun SequoRiderShell(
         canRetrySavedSession = false
     }
 
-    suspend fun showApplication(response: RiderApplicationResponse) {
-        applicantProgress = response.toProgress()
-        if (!response.canAccessRiderWorkspace) return
-        val user = authRepository.restoreSavedSession()
-        if (user?.hasRiderAccess() == true) {
-            openRiderWorkspace(user)
-        } else {
-            applicantError = RiderText.ApplicantSignInAgain
-        }
-    }
-
-    fun refreshApplication() {
+    fun refreshApplication(openWorkspace: Boolean = false) {
         if (applicantUser == null || applicantRefreshing || applicantSubmitting) return
         applicantRefreshing = true
         applicantError = null
         workspaceScope.launch {
             try {
-                riderRequest { showApplication(applicationApi.status()) }
-                    .onFailure { applicantError = applicantStatusError(it) }
+                riderRequest {
+                    val status = applicationApi.status()
+                    applicantProgress = status.toProgress()
+                    applicantReplyFailure = null
+                    if (openWorkspace && status.canAccessRiderWorkspace) {
+                        val user = authRepository.restoreSavedSession()
+                        if (user?.hasRiderAccess() == true) openRiderWorkspace(user)
+                        else applicantError = RiderText.ApplicantSignInAgain
+                    }
+                }.onFailure { applicantError = applicantStatusError(it) }
             } finally {
                 applicantRefreshing = false
             }
@@ -375,25 +376,75 @@ fun SequoRiderShell(
                     vehicleType = draft.vehicleType.name,
                     acknowledged = draft.acknowledged,
                 )
-                val submission = riderRequest { applicationApi.submit(request) }
-                if (submission.isSuccess) {
-                    riderRequest { showApplication(submission.getOrThrow()) }
-                        .onFailure { applicantError = RiderText.ApplicantLoadFailed }
-                } else {
-                    val error = submission.exceptionOrNull() as? SequoApiException
-                    if (error?.statusCode in setOf(400, 422)) {
-                        applicantError = RiderText.ApplicantCheckDetails
-                    } else {
-                        // Read the saved application when the POST may have committed before its response was lost.
-                        val observed = riderRequest { applicationApi.status() }.getOrNull()
-                        if (observed != null && (observed.state != RiderApplicantStage.NEW.name || !observed.contactAvailable)) {
-                            riderRequest { showApplication(observed) }.onFailure { applicantError = applicantStatusError(it) }
-                        } else {
-                            applicantError = RiderText.ApplicantSubmitUnconfirmed
+                val submission = riderRequest { applicationApi.submit(request).toProgress() }
+                submission.onSuccess { applicantProgress = it }.onFailure { error ->
+                    applicantError = when (applicantStatusCode(error)) {
+                        400, 422 -> RiderText.ApplicantCheckDetails
+                        401, 403 -> RiderText.ApplicantSignInAgain
+                        404, 405 -> RiderText.ApplicantServiceUnavailable
+                        429 -> RiderText.ApplicantTryLater
+                        else -> {
+                            // Recover a saved application when the POST may have succeeded before its response was lost.
+                            val observed = riderRequest { applicationApi.status().toProgress() }.getOrNull()
+                            if (observed != null && (observed.stage != RiderApplicantStage.NEW || !observed.contactAvailable)) {
+                                applicantProgress = observed
+                                null
+                            } else if (applicantStatusCode(error) in 500..599) {
+                                RiderText.ApplicantServiceUnavailable
+                            } else {
+                                RiderText.ApplicantSubmitUnconfirmed
+                            }
                         }
                     }
                 }
             } finally {
+                applicantSubmitting = false
+            }
+        }
+    }
+
+    fun replyToApplicationRequest(requestId: String, reply: RiderApplicationReply) {
+        val progress = applicantProgress
+        val request = progress?.reviewRequests?.firstOrNull { it.id == requestId }
+        if (applicantUser == null || applicantRefreshing || applicantSubmitting ||
+            progress?.stage != RiderApplicantStage.PENDING || request == null || request.respondedAt != null ||
+            (request.attachmentRequired && reply.files.isEmpty())
+        ) return
+        applicantSubmitting = true
+        applicantReplyId = requestId
+        applicantReplyFailure = null
+        applicantError = null
+        workspaceScope.launch {
+            try {
+                val submission = riderRequest { applicationApi.respond(requestId, reply).toProgress() }
+                val errorCode = submission.exceptionOrNull()?.let(::applicantStatusCode)
+                val response = submission.getOrNull()
+                val immediateProblem = when (errorCode) {
+                    400, 422 -> RiderApplicantReplyProblem.Invalid
+                    401, 403 -> RiderApplicantReplyProblem.SignInAgain
+                    404, 405 -> RiderApplicantReplyProblem.Unavailable
+                    413 -> RiderApplicantReplyProblem.TooLarge
+                    415 -> RiderApplicantReplyProblem.Unsupported
+                    429 -> RiderApplicantReplyProblem.Wait
+                    else -> null
+                }
+                if (immediateProblem != null) {
+                    applicantReplyFailure = requestId to immediateProblem
+                    return@launch
+                }
+
+                // A failed response can follow a recorded reply. Check the same request before asking for a retry.
+                val observed = response?.takeIf { it.recordsReply(requestId) }
+                    ?: riderRequest { applicationApi.status().toProgress() }.getOrNull()
+                if (observed != null) applicantProgress = observed
+                if (observed?.recordsReply(requestId) == true || (observed != null && observed.stage != RiderApplicantStage.PENDING)) {
+                    return@launch
+                }
+                applicantReplyFailure = requestId to if (errorCode == 409) {
+                    RiderApplicantReplyProblem.Closed
+                } else RiderApplicantReplyProblem.CannotConfirm
+            } finally {
+                applicantReplyId = null
                 applicantSubmitting = false
             }
         }
@@ -1189,8 +1240,12 @@ fun SequoRiderShell(
                 isRefreshing = applicantRefreshing,
                 isSubmitting = applicantSubmitting,
                 errorMessage = applicantError?.let { appText(it) },
+                sendingRequestId = applicantReplyId,
+                replyFailure = applicantReplyFailure,
                 onSubmit = ::submitApplication,
-                onRefresh = ::refreshApplication,
+                onReply = ::replyToApplicationRequest,
+                onRefresh = { refreshApplication() },
+                onOpenWorkspace = { refreshApplication(openWorkspace = true) },
                 onSignOut = ::exitAccount,
                 onLanguageChange = ::changeLanguage,
                 modifier = modifier,
@@ -1641,9 +1696,16 @@ fun SequoRiderShell(
     }
 }
 
-private fun applicantStatusError(error: Throwable): RiderText = when ((error as? SequoApiException)?.statusCode ?: 0) {
+private fun applicantStatusCode(error: Throwable): Int = when (error) {
+    is SequoApiException -> error.statusCode
+    is AuthApiException -> error.statusCode ?: 0
+    else -> 0
+}
+
+private fun applicantStatusError(error: Throwable): RiderText = when (applicantStatusCode(error)) {
     401, 403 -> RiderText.ApplicantSignInAgain
     404, 405, in 500..599 -> RiderText.ApplicantServiceUnavailable
+    429 -> RiderText.ApplicantTryLater
     else -> RiderText.ApplicantLoadFailed
 }
 
@@ -1653,7 +1715,13 @@ private fun RiderApplicationResponse.toProgress(): RiderApplicantProgress =
         contactAvailable = contactAvailable,
         submittedAt = submittedAt,
         updatedAt = updatedAt,
+        decisionMessage = decisionMessage,
+        canAccessWorkspace = canAccessRiderWorkspace,
+        reviewRequests = reviewRequests,
     )
+
+private fun RiderApplicantProgress.recordsReply(requestId: String): Boolean =
+    reviewRequests.any { it.id == requestId && it.respondedAt != null }
 
 private const val MissionRefreshIntervalMillis = 20_000L
 

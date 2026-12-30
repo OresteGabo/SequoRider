@@ -4,12 +4,22 @@ import dev.orestegabo.sequorider.core.network.NetworkConfig
 import dev.orestegabo.sequorider.core.network.RiderRequestSession
 import dev.orestegabo.sequorider.core.network.createSequoHttpClient
 import dev.orestegabo.sequorider.core.network.withRiderSession
+import dev.orestegabo.sequorider.platform.RiderApplicationDocument
+import dev.orestegabo.sequorider.platform.RiderApplicationDocumentCountLimit
+import dev.orestegabo.sequorider.platform.RiderApplicationDocumentLimit
+import dev.orestegabo.sequorider.platform.RiderApplicationDocumentTotalLimit
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.encodeURLPathPart
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
 
@@ -30,6 +40,32 @@ internal class RiderApplicationApi(
             contentType(ContentType.Application.Json)
             setBody(application)
         }.body()
+
+    suspend fun respond(requestId: String, reply: RiderApplicationReply): RiderApplicationResponse {
+        require(reply.note == null || reply.note.length <= RiderApplicationResponseNoteLimit)
+        require(reply.note?.isNotBlank() == true || reply.files.isNotEmpty())
+        require(reply.files.size <= RiderApplicationDocumentCountLimit)
+        require(reply.files.all { it.bytes.size in 1..RiderApplicationDocumentLimit })
+        require(reply.files.sumOf { it.bytes.size } <= RiderApplicationDocumentTotalLimit)
+        val multipart = MultiPartFormDataContent(formData {
+            append("idempotencyKey", reply.idempotencyKey)
+            reply.note?.let { append("responseNote", it) }
+            reply.files.forEach { file ->
+                append("files", file.bytes, Headers.build {
+                    append(HttpHeaders.ContentType, file.contentType)
+                    append(HttpHeaders.ContentDisposition, "filename=\"${file.name}\"")
+                })
+            }
+        })
+        return client.post("$endpoint/review-requests/${requestId.encodeURLPathPart()}/respond") {
+            timeout {
+                requestTimeoutMillis = 120_000L
+                socketTimeoutMillis = 120_000L
+            }
+            contentType(multipart.contentType)
+            setBody(multipart)
+        }.body()
+    }
 
     fun close() = client.close()
 
@@ -53,4 +89,34 @@ internal data class RiderApplicationResponse(
     val canAccessRiderWorkspace: Boolean,
     val submittedAt: String? = null,
     val updatedAt: String? = null,
+    val decisionMessage: String? = null,
+    val dispatchPaused: Boolean = false,
+    val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
+)
+
+@Serializable
+internal data class RiderApplicationReviewRequest(
+    val id: String,
+    val message: String,
+    val attachmentRequired: Boolean,
+    val requestedAt: String,
+    val respondedAt: String? = null,
+    val responseNote: String? = null,
+    val attachments: List<RiderApplicationReviewAttachment> = emptyList(),
+)
+
+@Serializable
+internal data class RiderApplicationReviewAttachment(
+    val id: String,
+    val fileName: String,
+    val contentType: String,
+    val byteSize: Int,
+)
+
+internal const val RiderApplicationResponseNoteLimit = 2_000
+
+internal class RiderApplicationReply(
+    val note: String?,
+    val files: List<RiderApplicationDocument>,
+    val idempotencyKey: String,
 )

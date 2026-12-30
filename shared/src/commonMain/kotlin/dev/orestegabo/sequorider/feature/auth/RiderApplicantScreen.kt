@@ -45,6 +45,8 @@ import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequo.design.SequoOutlineButton
 import dev.orestegabo.sequo.design.SequoPanel
 import dev.orestegabo.sequo.design.sequoBrandSymbolPainter
+import dev.orestegabo.sequorider.core.application.RiderApplicationReply
+import dev.orestegabo.sequorider.core.application.RiderApplicationReviewRequest
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
@@ -62,6 +64,9 @@ internal data class RiderApplicantProgress(
     val contactAvailable: Boolean,
     val submittedAt: String? = null,
     val updatedAt: String? = null,
+    val decisionMessage: String? = null,
+    val canAccessWorkspace: Boolean = false,
+    val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
 )
 
 internal data class RiderApplicantDraft(
@@ -82,8 +87,12 @@ internal fun RiderApplicantScreen(
     isRefreshing: Boolean,
     isSubmitting: Boolean,
     errorMessage: String?,
+    sendingRequestId: String?,
+    replyFailure: Pair<String, RiderApplicantReplyProblem>?,
     onSubmit: (RiderApplicantDraft) -> Unit,
+    onReply: (String, RiderApplicationReply) -> Unit,
     onRefresh: () -> Unit,
+    onOpenWorkspace: () -> Unit,
     onSignOut: () -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
     modifier: Modifier = Modifier,
@@ -125,10 +134,20 @@ internal fun RiderApplicantScreen(
                             ApplicantRefresh(isRefreshing, checkAccess = false, onRefresh)
                         }
                     }
-                    else -> RiderApplicantStatusCard(status, isRefreshing, errorMessage, onRefresh)
+                    else -> RiderApplicantStatusCard(
+                        status = status,
+                        isRefreshing = isRefreshing,
+                        busy = busy,
+                        errorMessage = errorMessage,
+                        sendingRequestId = sendingRequestId,
+                        replyFailure = replyFailure,
+                        onReply = onReply,
+                        onRefresh = onRefresh,
+                        onOpenWorkspace = onOpenWorkspace,
+                    )
                 }
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (stage == RiderApplicantStage.REJECTED || errorMessage != null) {
+                    if (stage == RiderApplicantStage.REJECTED || errorMessage != null || replyFailure != null) {
                         TextButton(onClick = { supportOpen = true }) { Text(appText(RiderText.Support)) }
                     }
                     TextButton(
@@ -260,8 +279,13 @@ internal fun ApplicantFeedback(message: String?) {
 }
 
 @Composable
-internal fun ApplicantRefresh(isRefreshing: Boolean, checkAccess: Boolean, onRefresh: () -> Unit) {
-    SequoOutlineButton(onClick = onRefresh, enabled = !isRefreshing, modifier = Modifier.fillMaxWidth()) {
+internal fun ApplicantRefresh(
+    isRefreshing: Boolean,
+    checkAccess: Boolean,
+    onRefresh: () -> Unit,
+    enabled: Boolean = !isRefreshing,
+) {
+    SequoOutlineButton(onClick = onRefresh, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         if (isRefreshing) {
             CircularProgressIndicator(Modifier.padding(end = 8.dp).size(16.dp), strokeWidth = 2.dp)
         }
