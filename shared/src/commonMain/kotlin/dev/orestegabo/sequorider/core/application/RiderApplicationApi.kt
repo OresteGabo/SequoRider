@@ -5,8 +5,8 @@ import dev.orestegabo.sequorider.core.network.RiderRequestSession
 import dev.orestegabo.sequorider.core.network.createSequoHttpClient
 import dev.orestegabo.sequorider.core.network.withRiderSession
 import dev.orestegabo.sequorider.platform.RiderApplicationDocument
-import dev.orestegabo.sequorider.platform.RiderApplicationDocumentCountLimit
-import dev.orestegabo.sequorider.platform.RiderApplicationDocumentLimit
+import dev.orestegabo.sequorider.platform.RiderApplicationInitialDocumentCountLimit
+import dev.orestegabo.sequorider.platform.isRiderCameraJpeg
 import dev.orestegabo.sequorider.platform.RiderApplicationDocumentTotalLimit
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -44,16 +44,17 @@ internal class RiderApplicationApi(
     suspend fun respond(requestId: String, reply: RiderApplicationReply): RiderApplicationResponse {
         require(reply.note == null || reply.note.length <= RiderApplicationResponseNoteLimit)
         require(reply.note?.isNotBlank() == true || reply.files.isNotEmpty())
-        require(reply.files.size <= RiderApplicationDocumentCountLimit)
-        require(reply.files.all { it.bytes.size in 1..RiderApplicationDocumentLimit })
+        require(reply.files.size <= RiderApplicationInitialDocumentCountLimit)
+        require(reply.files.all(RiderApplicationDocument::isRiderCameraJpeg))
         require(reply.files.sumOf { it.bytes.size } <= RiderApplicationDocumentTotalLimit)
         val multipart = MultiPartFormDataContent(formData {
             append("idempotencyKey", reply.idempotencyKey)
             reply.note?.let { append("responseNote", it) }
-            reply.files.forEach { file ->
+            if (reply.files.isNotEmpty()) append("evidenceSource", "CAMERA_CAPTURE")
+            reply.files.forEachIndexed { index, file ->
                 append("files", file.bytes, Headers.build {
-                    append(HttpHeaders.ContentType, file.contentType)
-                    append(HttpHeaders.ContentDisposition, "filename=\"${file.name}\"")
+                    append(HttpHeaders.ContentType, ContentType.Image.JPEG.toString())
+                    append(HttpHeaders.ContentDisposition, "filename=\"photo-${index + 1}.jpg\"")
                 })
             }
         })
@@ -91,6 +92,7 @@ internal data class RiderApplicationResponse(
     val updatedAt: String? = null,
     val decisionMessage: String? = null,
     val dispatchPaused: Boolean = false,
+    val vehicleType: String? = null,
     val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
 )
 
@@ -102,6 +104,7 @@ internal data class RiderApplicationReviewRequest(
     val requestedAt: String,
     val respondedAt: String? = null,
     val responseNote: String? = null,
+    val requiredPhotoKinds: List<String> = emptyList(),
     val attachments: List<RiderApplicationReviewAttachment> = emptyList(),
 )
 
@@ -111,6 +114,7 @@ internal data class RiderApplicationReviewAttachment(
     val fileName: String,
     val contentType: String,
     val byteSize: Int,
+    val photoKind: String? = null,
 )
 
 internal const val RiderApplicationResponseNoteLimit = 2_000

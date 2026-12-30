@@ -419,7 +419,8 @@ fun SequoRiderShell(
         val request = progress?.reviewRequests?.firstOrNull { it.id == requestId }
         if (applicantUser == null || applicantRefreshing || applicantSubmitting ||
             progress?.stage != RiderApplicantStage.PENDING || request == null || request.respondedAt != null ||
-            (request.attachmentRequired && reply.files.isEmpty())
+            (request.attachmentRequired && reply.files.isEmpty()) ||
+            (request.requiredPhotoKinds.isNotEmpty() && reply.files.size != request.requiredPhotoKinds.size)
         ) return
         applicantSubmitting = true
         applicantReplyId = requestId
@@ -1889,6 +1890,7 @@ private fun applicantStatusError(error: Throwable): RiderText = when (applicantS
 private fun RiderApplicationResponse.toProgress(): RiderApplicantProgress =
     RiderApplicantProgress(
         stage = RiderApplicantStage.valueOf(state),
+        vehicleType = vehicleType,
         contactAvailable = contactAvailable,
         submittedAt = submittedAt,
         updatedAt = updatedAt,

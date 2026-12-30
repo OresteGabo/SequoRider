@@ -27,11 +27,11 @@ import dev.orestegabo.sequorider.core.application.RiderApplicationReviewRequest
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.platform.RiderApplicationDocument
 import dev.orestegabo.sequorider.platform.RiderApplicationDocumentCountLimit
-import dev.orestegabo.sequorider.platform.RiderApplicationDocumentResult
+import dev.orestegabo.sequorider.platform.RiderApplicationCameraResult
 import dev.orestegabo.sequorider.platform.RiderApplicationDocumentTotalLimit
 import dev.orestegabo.sequorider.platform.formatRiderHistoryTime
 import dev.orestegabo.sequorider.platform.parseRiderHistoryInstant
-import dev.orestegabo.sequorider.platform.rememberRiderApplicationDocumentPicker
+import dev.orestegabo.sequorider.platform.rememberRiderApplicationCamera
 import kotlin.uuid.Uuid
 
 internal enum class RiderApplicantReplyProblem {
@@ -49,13 +49,16 @@ internal fun RiderApplicantReviewCards(
 ) {
     val language = LocalAppLanguage.current
     // Present requests awaiting the rider's answer ahead of the conversation history.
-    requests.sortedBy { it.respondedAt != null }.forEach { request ->
+    requests.filter { it.requiredPhotoKinds.isEmpty() || it.respondedAt != null }
+        .sortedBy { it.respondedAt != null }.forEach { request ->
         key(request.id) {
             ApplicantPanel {
                 Text(
                     if (request.respondedAt == null) {
                         if (canReply) applicantText("More information requested", "Des précisions sont demandées")
                         else applicantText("Request from Sequo", "Demande de Sequo")
+                    } else if (request.requiredPhotoKinds.isNotEmpty()) {
+                        applicantText("Verification photos received", "Photos de vérification reçues")
                     } else applicantText("Reply received", "Réponse reçue"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -63,13 +66,15 @@ internal fun RiderApplicantReviewCards(
                 parseRiderHistoryInstant(request.requestedAt)?.let {
                     ApplicantReviewCaption(formatRiderHistoryTime(it, language))
                 }
-                Text(request.message, style = MaterialTheme.typography.bodyMedium)
+                if (request.requiredPhotoKinds.isEmpty()) Text(request.message, style = MaterialTheme.typography.bodyMedium)
                 when {
                     request.respondedAt != null -> {
                         val sentAt = parseRiderHistoryInstant(request.respondedAt)?.let { formatRiderHistoryTime(it, language) }
                         sentAt?.let { ApplicantReviewCaption(applicantText("Replied on $it", "Réponse envoyée le $it")) }
                         request.responseNote?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        request.attachments.forEach { attachment -> ApplicantReviewCaption(attachment.fileName) }
+                        request.attachments.forEach { attachment ->
+                            ApplicantReviewCaption(attachment.photoKind?.let { verificationPhotoLabel(it) } ?: attachment.fileName)
+                        }
                     }
                     canReply -> ApplicantReviewReply(
                         request = request,
@@ -96,26 +101,27 @@ private fun ApplicantReviewReply(
     var note by remember { mutableStateOf("") }
     var files by remember { mutableStateOf(emptyList<RiderApplicationDocument>()) }
     var retry by remember { mutableStateOf<RiderApplicationReply?>(null) }
-    var picking by remember { mutableStateOf(false) }
-    var fileProblem by remember { mutableStateOf<RiderApplicationDocumentResult?>(null) }
-    val openDocument = rememberRiderApplicationDocumentPicker { result ->
-        picking = false
+    var capturing by remember { mutableStateOf(false) }
+    var cameraProblem by remember { mutableStateOf<RiderApplicationCameraResult?>(null) }
+    var preview by remember { mutableStateOf<RiderApplicationDocument?>(null) }
+    val openCamera = rememberRiderApplicationCamera { result ->
+        capturing = false
         when (result) {
-            is RiderApplicationDocumentResult.Picked -> {
+            is RiderApplicationCameraResult.Captured -> {
                 if (files.sumOf { it.bytes.size } + result.document.bytes.size <= RiderApplicationDocumentTotalLimit) {
                     files = files + result.document
                     retry = null
-                    fileProblem = null
+                    cameraProblem = null
                 } else {
-                    fileProblem = RiderApplicationDocumentResult.TooLarge
+                    cameraProblem = RiderApplicationCameraResult.TooLarge
                 }
             }
-            RiderApplicationDocumentResult.Cancelled -> Unit
-            else -> fileProblem = result
+            RiderApplicationCameraResult.Cancelled -> Unit
+            else -> cameraProblem = result
         }
     }
     val cleanNote = note.trim().takeIf(String::isNotBlank)
-    val canSend = !busy && !picking && (cleanNote != null || files.isNotEmpty()) &&
+    val canSend = !busy && !capturing && (cleanNote != null || files.isNotEmpty()) &&
         (!request.attachmentRequired || files.isNotEmpty())
 
     OutlinedTextField(
@@ -134,47 +140,44 @@ private fun ApplicantReviewReply(
         enabled = !busy,
     )
     if (request.attachmentRequired) {
-        ApplicantReviewCaption(applicantText("Add at least one document to reply.", "Joignez au moins un document pour répondre."))
+        ApplicantReviewCaption(applicantText("Take at least one photo to reply.", "Prenez au moins une photo pour répondre."))
     }
-    files.forEach { file ->
+    files.forEachIndexed { index, file ->
+        val photoNumber = index + 1
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(file.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Text(applicantText("Photo $photoNumber", "Photo $photoNumber"), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { preview = file }, enabled = !busy && !capturing) {
+                Text(applicantText("View", "Voir"))
+            }
             TextButton(
                 onClick = {
                     files = files.filterNot { it === file }
                     retry = null
-                    fileProblem = null
+                    cameraProblem = null
                 },
-                enabled = !busy,
+                enabled = !busy && !capturing,
             ) { Text(applicantText("Remove", "Retirer")) }
         }
     }
     SequoOutlineButton(
         onClick = {
-            picking = true
-            openDocument()
+            capturing = true
+            cameraProblem = null
+            openCamera()
         },
         modifier = Modifier.fillMaxWidth(),
-        enabled = !busy && !picking && files.size < RiderApplicationDocumentCountLimit &&
+        enabled = !busy && !capturing && files.size < RiderApplicationDocumentCountLimit &&
             files.sumOf { it.bytes.size } < RiderApplicationDocumentTotalLimit,
     ) {
-        Text(if (picking) applicantText("Opening file picker…", "Ouverture du sélecteur…")
-            else applicantText("Attach a document", "Joindre un document"))
+        Text(if (capturing) applicantText("Opening camera…", "Ouverture de la caméra…")
+            else applicantText("Take a photo", "Prendre une photo"))
     }
-    ApplicantReviewCaption(
-        applicantText("PDF, JPEG or PNG. Up to 3 files, 5 MiB each and 8 MiB total.",
-            "PDF, JPEG ou PNG. Jusqu’à 3 fichiers, 5 Mio par fichier et 8 Mio au total."),
-    )
-    ApplicantFeedback(when (fileProblem) {
-        RiderApplicationDocumentResult.TooLarge -> applicantText("Choose a smaller file or remove an attachment.", "Choisissez un fichier plus petit ou retirez une pièce jointe.")
-        RiderApplicationDocumentResult.Unsupported -> applicantText("Choose a valid PDF, JPEG or PNG file.", "Choisissez un fichier PDF, JPEG ou PNG valide.")
-        RiderApplicationDocumentResult.Failed -> applicantText("Couldn’t open this file. Choose it again or try another one.", "Impossible d’ouvrir ce fichier. Sélectionnez-le de nouveau ou essayez un autre fichier.")
-        else -> null
-    })
+    ApplicantReviewCaption(applicantText("Take up to 3 photos in the app.", "Prenez jusqu’à 3 photos dans l’application."))
+    ApplicantFeedback(cameraProblem?.message())
     if (!isSending) ApplicantFeedback(problem?.message())
     SequoActionButton(
         onClick = {
@@ -187,6 +190,9 @@ private fun ApplicantReviewReply(
     ) {
         Text(if (isSending) applicantText("Sending…", "Envoi en cours…") else applicantText("Send reply", "Envoyer la réponse"))
     }
+    preview?.let { document ->
+        RiderVerificationPhotoPreview(document, applicantText("Captured photo", "Photo prise"), onDismiss = { preview = null })
+    }
 }
 
 @Composable
@@ -195,10 +201,10 @@ private fun ApplicantReviewCaption(message: String) {
 }
 
 @Composable
-private fun RiderApplicantReplyProblem.message(): String = when (this) {
+internal fun RiderApplicantReplyProblem.message(): String = when (this) {
     RiderApplicantReplyProblem.Invalid -> applicantText("Check your reply and attachments before sending.", "Vérifiez votre réponse et vos pièces jointes avant l’envoi.")
-    RiderApplicantReplyProblem.TooLarge -> applicantText("Your documents exceed the upload limit. Choose smaller files.", "Les documents dépassent la limite autorisée. Choisissez des fichiers plus petits.")
-    RiderApplicantReplyProblem.Unsupported -> applicantText("Choose PDF, JPEG or PNG attachments.", "Choisissez des pièces jointes au format PDF, JPEG ou PNG.")
+    RiderApplicantReplyProblem.TooLarge -> applicantText("The photos exceed the upload limit. Retake a photo before sending.", "Les photos dépassent la limite autorisée. Reprenez une photo avant l’envoi.")
+    RiderApplicantReplyProblem.Unsupported -> applicantText("Retake the requested photos with the in-app camera.", "Reprenez les photos demandées avec la caméra de l’application.")
     RiderApplicantReplyProblem.Closed -> applicantText("This request has changed. Refresh your application to see its current status.", "Cette demande a changé. Actualisez votre candidature pour voir son statut actuel.")
     RiderApplicantReplyProblem.CannotConfirm -> applicantText("We couldn’t confirm your reply. Refresh your application or try sending it again.", "Impossible de confirmer votre réponse. Actualisez votre candidature ou réessayez l’envoi.")
     RiderApplicantReplyProblem.Unavailable -> applicantText("Replies are temporarily unavailable. Try again later or contact Sequo support.", "L’envoi de réponses est temporairement indisponible. Réessayez plus tard ou contactez l’assistance Sequo.")

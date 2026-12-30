@@ -3,9 +3,7 @@ package dev.orestegabo.sequorider
 import dev.orestegabo.sequorider.core.application.RiderApplicationApi
 import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.core.network.defaultNetworkJson
-import dev.orestegabo.sequorider.platform.RiderApplicationDocumentLimit
-import dev.orestegabo.sequorider.platform.RiderApplicationDocumentResult
-import dev.orestegabo.sequorider.platform.riderApplicationDocument
+import dev.orestegabo.sequorider.platform.RiderApplicationDocument
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -19,17 +17,23 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RiderApplicationReviewTest {
     @Test
-    fun replyUsesScopedMultipartAndReadsBackStaffRequestAndAttachments() = runBlocking {
-        val pdf = "%PDF-1.6".encodeToByteArray()
-        val jpeg = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte())
+    fun verificationUsesScopedCameraMultipartAndReadsBackTheEvidenceSlots() = runBlocking {
+        val jpeg = ByteArrayOutputStream().use { output ->
+            check(ImageIO.write(BufferedImage(48, 32, BufferedImage.TYPE_INT_RGB), "jpeg", output))
+            output.toByteArray()
+        }
         val engine = MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)
             assertEquals("/api/partner-applications/rider/me/review-requests/request-1/respond", request.url.encodedPath)
@@ -37,15 +41,16 @@ class RiderApplicationReviewTest {
             assertEquals("multipart", request.body.contentType?.contentType)
             val body = request.body.toByteArray().decodeToString()
             assertTrue("name=idempotencyKey\r\n" in body && "fixture-operation" in body)
-            assertTrue("name=responseNote\r\n" in body && "Synthetic reply\nSecond line." in body)
+            assertTrue("name=evidenceSource\r\n" in body && "CAMERA_CAPTURE" in body)
             assertEquals(2, Regex("name=files(?:;|\\r\\n)").findAll(body).count())
-            assertTrue("filename=\"permit.pdf\"" in body && "filename=\"vehicle.jpg\"" in body)
+            assertTrue("filename=\"photo-1.jpg\"" in body && "filename=\"photo-2.jpg\"" in body)
+            assertFalse("original-name" in body)
             respond(
-                """{"state":"PENDING","contactAvailable":true,"canAccessRiderWorkspace":false,
-                    "reviewRequests":[{"id":"request-1","message":"Attach the requested document.",
-                    "attachmentRequired":true,"requestedAt":"2026-01-01T10:00:00Z","respondedAt":"2026-01-01T11:00:00Z",
-                    "responseNote":"Synthetic reply","attachments":[{"id":"file-1","fileName":"permit.pdf",
-                    "contentType":"application/pdf","byteSize":8}]}]}""",
+                """{"state":"PENDING","contactAvailable":true,"canAccessRiderWorkspace":false,"vehicleType":"Bicycle",
+                    "reviewRequests":[{"id":"request-1","message":"Take the requested photos.","attachmentRequired":true,
+                    "requiredPhotoKinds":["IDENTITY_PHOTO","PROFILE_PHOTO"],"requestedAt":"2026-01-01T10:00:00Z",
+                    "respondedAt":"2026-01-01T11:00:00Z","attachments":[{"id":"file-1","fileName":"photo-1.jpg",
+                    "contentType":"image/jpeg","byteSize":${jpeg.size},"photoKind":"IDENTITY_PHOTO"}]}]}""",
                 headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
             )
         }
@@ -54,30 +59,41 @@ class RiderApplicationReviewTest {
             install(HttpTimeout)
             install(ContentNegotiation) { json(defaultNetworkJson) }
         }.use { client ->
-            val files = listOf(
-                assertIs<RiderApplicationDocumentResult.Picked>(riderApplicationDocument("permit.pdf", pdf, pdf.size)).document,
-                assertIs<RiderApplicationDocumentResult.Picked>(riderApplicationDocument("vehicle.png", jpeg, jpeg.size)).document,
-            )
-            val response = RiderApplicationApi("http://127.0.0.1:55840", client).respond(
-                "request-1", RiderApplicationReply("Synthetic reply\nSecond line.", files, "fixture-operation"),
-            )
+            val api = RiderApplicationApi("http://127.0.0.1:55840", client)
+            val documents = List(2) { RiderApplicationDocument("original-name.jpg", "image/jpeg", jpeg) }
+            val response = api.respond("request-1", RiderApplicationReply(null, documents, "fixture-operation"))
             val request = response.reviewRequests.single()
+            assertEquals("Bicycle", response.vehicleType)
+            assertEquals(listOf("IDENTITY_PHOTO", "PROFILE_PHOTO"), request.requiredPhotoKinds)
             assertEquals("2026-01-01T11:00:00Z", request.respondedAt)
-            assertEquals("permit.pdf", request.attachments.single().fileName)
+            assertEquals("IDENTITY_PHOTO", request.attachments.single().photoKind)
         }
     }
 
     @Test
-    fun pickerChecksSizeAndSignatureBeforeAcceptingAFileName() {
-        val text = "unrelated fixture content".encodeToByteArray()
-        assertEquals(RiderApplicationDocumentResult.Unsupported, riderApplicationDocument("example.pdf", text, text.size))
-        assertEquals(RiderApplicationDocumentResult.TooLarge,
-            riderApplicationDocument("example.pdf", text, RiderApplicationDocumentLimit + 1))
-        val pdf = "%PDF-1.6".encodeToByteArray()
-        val selected = assertIs<RiderApplicationDocumentResult.Picked>(
-            riderApplicationDocument("folder/example.pdf", pdf, pdf.size),
-        )
-        assertEquals("example.pdf", selected.document.name)
-        assertEquals("application/pdf", selected.document.contentType)
+    fun supplementalNoteDoesNotClaimCameraEvidenceAndPdfIsNotSent() = runBlocking {
+        var received = 0
+        val engine = MockEngine { request ->
+            received++
+            val body = request.body.toByteArray().decodeToString()
+            assertTrue("name=responseNote\r\n" in body && "Synthetic reply" in body)
+            assertFalse("evidenceSource" in body || "name=files" in body)
+            respond(
+                """{"state":"PENDING","contactAvailable":true,"canAccessRiderWorkspace":false}""",
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }
+        HttpClient(engine) {
+            install(HttpTimeout)
+            install(ContentNegotiation) { json(defaultNetworkJson) }
+        }.use { client ->
+            val api = RiderApplicationApi("http://127.0.0.1:55840", client)
+            val pdf = RiderApplicationDocument("document.pdf", "application/pdf", "%PDF-1.6".encodeToByteArray())
+            assertFailsWith<IllegalArgumentException> {
+                api.respond("supplemental", RiderApplicationReply(null, listOf(pdf), "upload-pdf"))
+            }
+            api.respond("supplemental", RiderApplicationReply("Synthetic reply", emptyList(), "reply-only"))
+            assertEquals(1, received)
+        }
     }
 }

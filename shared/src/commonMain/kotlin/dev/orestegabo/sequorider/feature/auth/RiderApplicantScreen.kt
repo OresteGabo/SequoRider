@@ -73,6 +73,7 @@ internal data class RiderApplicantProgress(
     val updatedAt: String? = null,
     val decisionMessage: String? = null,
     val canAccessWorkspace: Boolean = false,
+    val vehicleType: String? = null,
     val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
 )
 
@@ -115,77 +116,96 @@ internal fun RiderApplicantScreen(
             val scroll = rememberScrollState()
             val scope = rememberCoroutineScope()
             var supportOpen by remember { mutableStateOf(false) }
+            var deferredVerificationId by remember { mutableStateOf<String?>(null) }
             val stage = status?.stage
             LaunchedEffect(stage) { scroll.scrollTo(0) }
-
-            val statusUnavailable = status == null && errorMessage != null
-            Column(
-                modifier = Modifier.widthIn(max = 510.dp).fillMaxWidth().verticalScroll(scroll)
-                    .heightIn(min = if (statusUnavailable) viewportHeight else 0.dp)
-                    .padding(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
-                verticalArrangement = if (statusUnavailable) Arrangement.SpaceBetween
-                    else Arrangement.spacedBy(SequoDesign.SectionGap),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(if (statusUnavailable) 32.dp else SequoDesign.SectionGap)) {
-                    ApplicantBrand(onLanguageChange)
-                    when {
-                        status == null && errorMessage != null -> ApplicantStatusUnavailable(
-                            isRefreshing = isRefreshing,
-                            errorMessage = errorMessage,
-                            onRefresh = onRefresh,
-                            onSupport = { supportOpen = true },
-                        )
-                        status == null -> ApplicantStatusChecking()
-                        stage == RiderApplicantStage.NEW && !status.contactAvailable ->
-                            ApplicantContactRequired(busy, errorMessage, onRefresh)
-                        stage == RiderApplicantStage.NEW -> {
-                            RiderApplicantForm(
-                                initialName = initialName,
-                                accountContacts = accountContacts,
-                                busy = busy,
-                                isSubmitting = isSubmitting,
-                                errorMessage = errorMessage,
-                                onSubmit = onSubmit,
-                                onStepChanged = { scope.launch { scroll.scrollTo(0) } },
-                            )
-                            if (errorMessage != null && !isSubmitting) {
-                                ApplicantRefresh(isRefreshing, checkAccess = false, onRefresh)
-                            }
-                        }
-                        else -> RiderApplicantStatusCard(
-                            status = status,
-                            isRefreshing = isRefreshing,
-                            busy = busy,
-                            errorMessage = errorMessage,
-                            sendingRequestId = sendingRequestId,
-                            replyFailure = replyFailure,
-                            onReply = onReply,
-                            onRefresh = onRefresh,
-                            onOpenWorkspace = onOpenWorkspace,
-                        )
-                    }
+            val verification = status?.reviewRequests?.firstOrNull {
+                it.requiredPhotoKinds.isNotEmpty() && it.respondedAt == null
+            }?.takeIf { stage == RiderApplicantStage.PENDING }
+            if (verification != null && verification.id != deferredVerificationId) {
+                key(verification.id, verification.requiredPhotoKinds) {
+                    RiderVerificationScreen(
+                        request = verification,
+                        vehicleType = status.vehicleType,
+                        busy = busy,
+                        isSending = sendingRequestId == verification.id,
+                        problem = replyFailure?.takeIf { it.first == verification.id }?.second,
+                        onBack = { deferredVerificationId = verification.id },
+                        onReply = onReply,
+                        modifier = Modifier.widthIn(max = 510.dp).fillMaxSize(),
+                    )
                 }
+            } else {
+                val statusUnavailable = status == null && errorMessage != null
                 Column(
-                    Modifier.fillMaxWidth().padding(top = if (statusUnavailable) 24.dp else 0.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.widthIn(max = 510.dp).fillMaxWidth().verticalScroll(scroll)
+                        .heightIn(min = if (statusUnavailable) viewportHeight else 0.dp)
+                        .padding(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
+                    verticalArrangement = if (statusUnavailable) Arrangement.SpaceBetween
+                        else Arrangement.spacedBy(SequoDesign.SectionGap),
                 ) {
-                    if (!statusUnavailable && (stage == RiderApplicantStage.REJECTED || errorMessage != null || replyFailure != null)) {
-                        TextButton(onClick = { supportOpen = true }) { Text(appText(RiderText.Support)) }
-                    }
-                    TextButton(
-                        onClick = onSignOut,
-                        enabled = !isSubmitting,
-                        colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
-                    ) {
-                        if (statusUnavailable) {
-                            Icon(RiderSettingsIcons.Exit, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(if (statusUnavailable) 32.dp else SequoDesign.SectionGap)) {
+                        ApplicantBrand(onLanguageChange)
+                        when {
+                            status == null && errorMessage != null -> ApplicantStatusUnavailable(
+                                isRefreshing = isRefreshing,
+                                errorMessage = errorMessage,
+                                onRefresh = onRefresh,
+                                onSupport = { supportOpen = true },
+                            )
+                            status == null -> ApplicantStatusChecking()
+                            stage == RiderApplicantStage.NEW && !status.contactAvailable ->
+                                ApplicantContactRequired(busy, errorMessage, onRefresh)
+                            stage == RiderApplicantStage.NEW -> {
+                                RiderApplicantForm(
+                                    initialName = initialName,
+                                    accountContacts = accountContacts,
+                                    busy = busy,
+                                    isSubmitting = isSubmitting,
+                                    errorMessage = errorMessage,
+                                    onSubmit = onSubmit,
+                                    onStepChanged = { scope.launch { scroll.scrollTo(0) } },
+                                )
+                                if (errorMessage != null && !isSubmitting) {
+                                    ApplicantRefresh(isRefreshing, checkAccess = false, onRefresh)
+                                }
+                            }
+                            else -> RiderApplicantStatusCard(
+                                status = status,
+                                isRefreshing = isRefreshing,
+                                busy = busy,
+                                errorMessage = errorMessage,
+                                sendingRequestId = sendingRequestId,
+                                replyFailure = replyFailure,
+                                onReply = onReply,
+                                onRefresh = onRefresh,
+                                onOpenWorkspace = onOpenWorkspace,
+                                onOpenVerification = verification?.let { { deferredVerificationId = null } },
+                            )
                         }
-                        Text(appText(RiderText.SignOut), Modifier.padding(start = if (statusUnavailable) 8.dp else 0.dp))
+                    }
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = if (statusUnavailable) 24.dp else 0.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (!statusUnavailable && (stage == RiderApplicantStage.REJECTED || errorMessage != null || replyFailure != null)) {
+                            TextButton(onClick = { supportOpen = true }) { Text(appText(RiderText.Support)) }
+                        }
+                        TextButton(
+                            onClick = onSignOut,
+                            enabled = !isSubmitting,
+                            colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant),
+                        ) {
+                            if (statusUnavailable) {
+                                Icon(RiderSettingsIcons.Exit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Text(appText(RiderText.SignOut), Modifier.padding(start = if (statusUnavailable) 8.dp else 0.dp))
+                        }
                     }
                 }
-            }
 
-            if (supportOpen) RiderSupportDialog(onClose = { supportOpen = false })
+                if (supportOpen) RiderSupportDialog(onClose = { supportOpen = false })
+            }
         }
     }
 }

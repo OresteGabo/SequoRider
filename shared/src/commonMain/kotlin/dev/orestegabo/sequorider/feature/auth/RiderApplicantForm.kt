@@ -121,7 +121,7 @@ internal fun RiderApplicantForm(
         ) {
             Text(
                 if (isSubmitting) applicantText("Sending…", "Envoi…")
-                else applicantText("Send application", "Envoyer la candidature"),
+                else applicantText("Continue to verification", "Continuer la vérification"),
                 textAlign = TextAlign.Center,
             )
         }
@@ -175,14 +175,14 @@ private fun ApplicantStep(reviewing: Boolean) {
     val colors = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            if (reviewing) applicantText("Step 2 of 2 · Review", "Étape 2 sur 2 · Vérification")
-            else applicantText("Step 1 of 2 · Details", "Étape 1 sur 2 · Informations"),
+            if (reviewing) applicantText("Step 1 of 3 · Review profile", "Étape 1 sur 3 · Relire le profil")
+            else applicantText("Step 1 of 3 · Profile", "Étape 1 sur 3 · Profil"),
             style = MaterialTheme.typography.labelLarge,
             color = colors.primary,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.weight(1f).height(5.dp).background(colors.primary, CircleShape))
-            Box(Modifier.weight(1f).height(5.dp).background(if (reviewing) colors.primary else colors.outlineVariant, CircleShape))
+            repeat(2) { Box(Modifier.weight(1f).height(5.dp).background(colors.outlineVariant, CircleShape)) }
         }
     }
 }
