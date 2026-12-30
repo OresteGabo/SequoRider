@@ -40,9 +40,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
 import dev.orestegabo.sequorider.ui.navigation.RiderBackHandler
 
@@ -114,7 +114,7 @@ internal fun RiderApplicantForm(
             )
         }
         ApplicantFeedback(errorMessage)
-        SequoActionButton(
+        RiderActionButton(
             onClick = { onSubmit(draft) },
             enabled = !busy && acknowledged,
             modifier = Modifier.fillMaxWidth(),
@@ -125,7 +125,7 @@ internal fun RiderApplicantForm(
                 textAlign = TextAlign.Center,
             )
         }
-        SequoOutlineButton(onClick = ::editDetails, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        RiderOutlineButton(onClick = ::editDetails, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(applicantText("Edit details", "Modifier les informations"), textAlign = TextAlign.Center)
         }
     } else {
@@ -155,7 +155,7 @@ internal fun RiderApplicantForm(
             ApplicantVehicleSelector(vehicle, !busy) { vehicle = it }
         }
         ApplicantFeedback(errorMessage)
-        SequoActionButton(
+        RiderActionButton(
             onClick = {
                 focus.clearFocus()
                 reviewing = true

@@ -41,8 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
@@ -152,12 +153,7 @@ private fun HomeAvailability(
     val accent = missionAccent()
     val active = status == RiderHomeStatus.Searching || status == RiderHomeStatus.OfferAvailable || status == RiderHomeStatus.OnRoute
     val next = nextMission.takeIf { status == RiderHomeStatus.OfferAvailable || status == RiderHomeStatus.OnRoute }
-    Surface(
-        shape = SequoDesign.CardShape,
-        color = colors.surface,
-        border = HomeBorder(),
-        shadowElevation = 4.dp,
-    ) {
+    RiderCard(elevation = 3.dp) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -186,7 +182,7 @@ private fun HomeAvailability(
             }
             if (next != null) {
                 val route = next.homeRoute()
-                SequoActionButton(
+                RiderActionButton(
                     onClick = { onOpenNext(next) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = SequoDesign.ControlHeight),
                 ) {

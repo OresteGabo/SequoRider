@@ -28,7 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
@@ -78,7 +78,7 @@ internal fun EmptyCoursesState(availabilityHint: RiderText?, onHome: () -> Unit)
                 )
             }
         }
-        SequoActionButton(onClick = onHome, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        RiderActionButton(onClick = onHome, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
             Icon(RiderMissionIcons.Directions, contentDescription = null, modifier = Modifier.padding(end = 8.dp).size(19.dp))
             Text(appText(RiderText.CoursesGoHome), textAlign = TextAlign.Center)
         }

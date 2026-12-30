@@ -56,10 +56,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderControlShape
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.core.application.RiderInPersonVisit
 import dev.orestegabo.sequorider.core.application.RiderVerificationSite
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
@@ -227,16 +228,16 @@ internal fun RiderInPersonVerificationScreen(
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     when {
-                        verified -> SequoActionButton(onClick = onBack, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                        verified -> RiderActionButton(onClick = onBack, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
                             Text(applicantText("Back to application", "Retour à la candidature"))
                         }
-                        choosingOffice && eligibleSites.isNotEmpty() -> SequoActionButton(
+                        choosingOffice && eligibleSites.isNotEmpty() -> RiderActionButton(
                             onClick = { selectedOffice?.let { onSelectSite(it.id) } },
                             modifier = Modifier.fillMaxWidth(), enabled = enabled && selectedOffice != null,
                         ) {
                             Text(if (busy) applicantText("Please wait…", "Veuillez patienter…") else applicantText("Confirm office", "Confirmer l’agence"))
                         }
-                        pin != null -> SequoActionButton(
+                        pin != null -> RiderActionButton(
                             onClick = {
                                 directionsInProgress = true
                                 directionsFailed = false
@@ -263,7 +264,7 @@ internal fun RiderInPersonVerificationScreen(
                         if (pin != null || eligibleSites.isNotEmpty()) {
                             TextButton(onClick = { confirmReturnToPhotos = true }, enabled = enabled) { Text(photoLabel) }
                         } else {
-                            SequoOutlineButton(onClick = { confirmReturnToPhotos = true }, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
+                            RiderOutlineButton(onClick = { confirmReturnToPhotos = true }, modifier = Modifier.fillMaxWidth(), enabled = enabled) {
                                 Text(photoLabel)
                             }
                         }
@@ -316,7 +317,7 @@ private fun OfficeVerificationHeader(onBack: () -> Unit, onHelp: () -> Unit, bac
 @Composable
 private fun OfficeVerificationStatus(icon: ImageVector, title: String, message: String) {
     val colors = MaterialTheme.colorScheme
-    SequoPanel {
+    RiderCard {
         Row(
             Modifier.fillMaxWidth().padding(SequoDesign.CardPadding),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -350,7 +351,7 @@ private fun OfficeVerificationPicker(
             val selected = site.id == selectedId
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = SequoDesign.ControlShape,
+                shape = RiderControlShape,
                 color = if (selected) colors.primaryContainer.copy(alpha = 0.3f) else colors.surface,
                 contentColor = colors.onSurface,
                 border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
@@ -401,7 +402,7 @@ private fun OfficeVerificationSiteText(
 
 @Composable
 private fun OfficeVerificationLocation(site: RiderVerificationSite, onChangeOffice: (() -> Unit)?, enabled: Boolean) {
-    SequoPanel {
+    RiderCard {
         Row(
             Modifier.fillMaxWidth().padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -468,7 +469,7 @@ private fun OfficeVerificationReference(reference: String, qrRows: List<String>,
     if (reference.isBlank()) return
     val colors = MaterialTheme.colorScheme
     var copied by remember(reference) { mutableStateOf(false) }
-    SequoPanel {
+    RiderCard {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -520,7 +521,7 @@ private fun OfficeReferencePill(reference: String, onCopy: () -> Unit) {
         parts.mapIndexed { index, part -> if (index < parts.lastIndex) "$part-" else part }
     }
     Surface(
-        shape = SequoDesign.ControlShape,
+        shape = RiderControlShape,
         color = colors.surfaceContainerLow,
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.outlineVariant),
@@ -563,7 +564,7 @@ private fun OfficeVerificationRequirements(kinds: List<String>) {
     val profileRequired = "PROFILE_PHOTO" in kinds
     if (originals.isEmpty() && !profileRequired) return
     val colors = MaterialTheme.colorScheme
-    SequoPanel {
+    RiderCard {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(
                 if (originals.isNotEmpty()) applicantText("Originals to bring", "Originaux à apporter")

@@ -19,8 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
-import dev.orestegabo.sequo.design.SequoOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
 import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.core.application.RiderApplicationResponseNoteLimit
 import dev.orestegabo.sequorider.core.application.RiderApplicationReviewRequest
@@ -163,7 +163,7 @@ private fun ApplicantReviewReply(
             ) { Text(applicantText("Remove", "Retirer")) }
         }
     }
-    SequoOutlineButton(
+    RiderOutlineButton(
         onClick = {
             capturing = true
             cameraProblem = null
@@ -179,7 +179,7 @@ private fun ApplicantReviewReply(
     ApplicantReviewCaption(applicantText("Take up to 3 photos in the app.", "Prenez jusqu’à 3 photos dans l’application."))
     ApplicantFeedback(cameraProblem?.message())
     if (!isSending) ApplicantFeedback(problem?.message())
-    SequoActionButton(
+    RiderActionButton(
         onClick = {
             val reply = retry?.takeIf { it.note == cleanNote && it.files == files }
                 ?: RiderApplicationReply(cleanNote, files, Uuid.random().toString()).also { retry = it }

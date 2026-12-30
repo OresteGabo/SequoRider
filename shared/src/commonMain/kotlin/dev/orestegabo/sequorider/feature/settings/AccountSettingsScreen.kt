@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.ui.components.RiderPanelShape
 import dev.orestegabo.sequorider.core.auth.CurrentUser
 import dev.orestegabo.sequorider.core.network.NetworkConfig
 import dev.orestegabo.sequorider.model.RiderAvailability
@@ -333,7 +334,7 @@ private fun RiderProfileCard(
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
+        shape = RiderPanelShape,
         color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
     ) {

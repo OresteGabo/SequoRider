@@ -36,9 +36,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderPanelShape
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.core.application.RiderApplicationReviewRequest
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
@@ -150,7 +151,7 @@ internal fun RiderVerificationScreen(
                     Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    SequoActionButton(
+                    RiderActionButton(
                         onClick = {
                             val reply = attemptedReply ?: RiderApplicationReply(null, orderedPhotos, Uuid.random().toString())
                                 .also { attemptedReply = it }
@@ -234,7 +235,7 @@ private fun VerificationHeader(onBack: () -> Unit, onHelp: () -> Unit, enabled: 
 private fun VerificationProgress(captured: Int, required: Int) {
     val colors = MaterialTheme.colorScheme
     val progress = (1f + captured.toFloat() / required.coerceAtLeast(1)) / 3f
-    SequoPanel {
+    RiderCard {
         Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -253,7 +254,7 @@ private fun VerificationProgress(captured: Int, required: Int) {
 
 @Composable
 private fun VerificationProfileCard() {
-    SequoPanel {
+    RiderCard {
         Row(
             Modifier.fillMaxWidth().padding(SequoDesign.CardPadding),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -277,7 +278,7 @@ private fun VerificationPhotoRow(kind: String, vehicleType: String?, hasPhoto: B
         else -> RiderSettingsIcons.Shield
     }
     Surface(
-        onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = SequoDesign.CardShape,
+        onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), shape = RiderPanelShape,
         color = colors.surface, border = BorderStroke(1.dp, if (hasPhoto) colors.primary.copy(alpha = 0.45f) else colors.outlineVariant),
     ) {
         Row(

@@ -29,7 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.model.RiderSection
@@ -157,17 +157,17 @@ internal fun RiderApplicantStatusCard(
     }
     ApplicantFeedback(errorMessage)
     if (onOpenVerification != null) {
-        SequoActionButton(onClick = onOpenVerification, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        RiderActionButton(onClick = onOpenVerification, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(applicantText("Continue verification", "Continuer la vérification"))
         }
     }
     if (onOpenVisit != null) {
-        SequoActionButton(onClick = onOpenVisit, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        RiderActionButton(onClick = onOpenVisit, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(applicantText("View in-person verification", "Voir la vérification en agence"))
         }
     }
     if (status.canAccessWorkspace) {
-        SequoActionButton(onClick = onOpenWorkspace, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        RiderActionButton(onClick = onOpenWorkspace, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(if (isRefreshing) applicantText("Checking…", "Vérification…") else applicantText("Open Rider workspace", "Ouvrir l’espace livreur"))
         }
     } else {

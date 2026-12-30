@@ -55,8 +55,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderControlShape
+import dev.orestegabo.sequorider.ui.components.RiderPanelShape
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.core.missions.RiderMissionApiException
 import dev.orestegabo.sequorider.core.network.riderAccessDenied
 import dev.orestegabo.sequorider.core.network.riderRequest
@@ -239,7 +241,7 @@ private fun HistoryToday(completions: Int?, earnings: Long?) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
+        shape = RiderPanelShape,
         color = colors.surfaceContainerLow,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.6f)),
     ) {
@@ -292,7 +294,7 @@ private fun HistoryControls(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier.weight(1f),
-            shape = SequoDesign.ControlShape,
+            shape = RiderControlShape,
             label = { Text(historyText("Search by reference", "Rechercher par référence")) },
             leadingIcon = { Icon(historySearchIcon, contentDescription = null) },
             trailingIcon = if (query.isEmpty()) null else ({
@@ -305,7 +307,7 @@ private fun HistoryControls(
         )
         Box {
             Surface(
-                shape = SequoDesign.ControlShape,
+                shape = RiderControlShape,
                 color = if (filter == HistoryFilter.All) colors.surface else colors.primaryContainer,
                 border = BorderStroke(1.dp, colors.outlineVariant),
             ) {
@@ -346,7 +348,7 @@ private fun HistoryControls(
 @OptIn(ExperimentalLayoutApi::class)
 private fun HistoryMissionCard(entry: RiderHistoryEntry, recordedPay: Long?, onDetails: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    SequoPanel {
+    RiderCard {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -380,7 +382,7 @@ private fun HistoryMissionCard(entry: RiderHistoryEntry, recordedPay: Long?, onD
                         }
                     }
                 }
-                SequoOutlineButton(onClick = onDetails, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                RiderOutlineButton(onClick = onDetails, contentPadding = PaddingValues(horizontal = 12.dp)) {
                     Text(historyText("Details", "Détails"))
                 }
             }

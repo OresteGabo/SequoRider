@@ -36,7 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.ui.components.RiderPanelShape
 
 @Composable
 internal fun RiderSettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
@@ -47,9 +47,9 @@ internal fun RiderSettingsGroup(title: String? = null, content: @Composable Colu
         }
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = SequoDesign.CardShape,
+            shape = RiderPanelShape,
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Column(content = content)
         }
@@ -59,7 +59,7 @@ internal fun RiderSettingsGroup(title: String? = null, content: @Composable Colu
 @Composable
 internal fun RiderSettingsDivider() {
     HorizontalDivider(Modifier.padding(start = 62.dp, end = 16.dp),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f))
 }
 
 @Composable

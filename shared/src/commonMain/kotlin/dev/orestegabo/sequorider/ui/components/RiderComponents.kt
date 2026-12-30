@@ -8,16 +8,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,16 +46,61 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoPanel
+
+internal val RiderPanelShape = RoundedCornerShape(14.dp)
+internal val RiderControlShape = RoundedCornerShape(10.dp)
+
+@Composable
+internal fun riderPanelBorder(): BorderStroke = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
 
 @Composable
 fun RiderCard(
     modifier: Modifier = Modifier,
+    elevation: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
-    SequoPanel(modifier = modifier, content = content)
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RiderPanelShape,
+        color = colors.surface,
+        contentColor = colors.onSurface,
+        border = riderPanelBorder(),
+        shadowElevation = elevation,
+        content = content,
+    )
+}
+
+@Composable
+internal fun RiderActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(onClick, modifier.heightIn(min = SequoDesign.ControlHeight), enabled,
+        shape = RiderControlShape, colors = colors, contentPadding = contentPadding, content = content)
+}
+
+@Composable
+internal fun RiderOutlineButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val palette = MaterialTheme.colorScheme
+    OutlinedButton(onClick, modifier.heightIn(min = SequoDesign.ControlHeight), enabled,
+        shape = RiderControlShape, colors = colors,
+        border = BorderStroke(1.dp, if (enabled) palette.outline else palette.outlineVariant),
+        contentPadding = contentPadding, content = content)
 }
 
 @Composable

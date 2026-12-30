@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.ui.components.RiderControlShape
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderText
@@ -374,7 +375,7 @@ private fun OfferActions(
     onRefresh: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(11.dp)
+    val shape = RiderControlShape
     val feedback = if (actionInProgress) RiderText.MissionActionInProgress else actionErrorText
     val accept: @Composable (Modifier) -> Unit = { buttonModifier ->
         Button(

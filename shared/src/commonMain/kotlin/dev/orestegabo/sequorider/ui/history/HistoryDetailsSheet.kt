@@ -42,10 +42,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderPanelShape
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
@@ -253,7 +254,7 @@ private fun HistoryDetailsEarnings(earnings: Long?, loading: Boolean) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
+        shape = RiderPanelShape,
         color = colors.primaryContainer.copy(alpha = 0.32f),
         contentColor = colors.onSurface,
         border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f)),
@@ -287,7 +288,7 @@ private fun HistoryDetailsEarnings(earnings: Long?, loading: Boolean) {
 
 @Composable
 private fun HistoryDetailsPanel(title: String, content: @Composable () -> Unit) {
-    SequoPanel {
+    RiderCard {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             content()
@@ -319,7 +320,7 @@ private fun historyDetailsTimestamp(instant: Instant): String =
 @Composable
 private fun HistoryDetailsMessage(message: String, loading: Boolean = false, onRetry: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
-    SequoPanel {
+    RiderCard {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
@@ -347,11 +348,11 @@ private fun HistoryDetailsFooter(onDismiss: () -> Unit, onSupport: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-            SequoOutlineButton(onClick = onSupport, modifier = Modifier.weight(1f), contentPadding = padding) {
+            RiderOutlineButton(onClick = onSupport, modifier = Modifier.weight(1f), contentPadding = padding) {
                 Icon(RiderSettingsIcons.Help, contentDescription = null, modifier = Modifier.padding(end = 4.dp).size(18.dp))
                 Text(historyText("Need help?", "Besoin d’aide ?"), textAlign = TextAlign.Center)
             }
-            SequoActionButton(onClick = onDismiss, modifier = Modifier.weight(1f), contentPadding = padding) {
+            RiderActionButton(onClick = onDismiss, modifier = Modifier.weight(1f), contentPadding = padding) {
                 Text(historyText("Close", "Fermer"), textAlign = TextAlign.Center)
             }
         }

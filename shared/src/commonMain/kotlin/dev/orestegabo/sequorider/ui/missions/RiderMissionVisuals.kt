@@ -9,15 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +24,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
@@ -35,14 +31,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
 
 @Composable
-internal fun missionAccent(): Color = with(MaterialTheme.colorScheme) {
-    if (background.luminance() > 0.5f) Color(0xFF0D5E47) else primary
-}
+internal fun missionAccent(): Color = MaterialTheme.colorScheme.primary
 
 internal fun Int.formatMissionPay(): String {
     val digits = toString().reversed().chunked(3).joinToString("\u202F").reversed()
@@ -55,15 +51,7 @@ internal fun MissionCardSurface(
     shadow: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surface,
-        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.75f)),
-        shadowElevation = if (shadow) 3.dp else 0.dp,
-        content = content,
-    )
+    RiderCard(modifier = modifier, elevation = if (shadow) 2.dp else 0.dp, content = content)
 }
 
 @Composable
@@ -76,10 +64,7 @@ internal fun MissionActionButton(
     icon: ImageVector? = null,
     trailingIcon: ImageVector? = null,
 ) {
-    val colors = MaterialTheme.colorScheme
     val accent = missionAccent()
-    val shape = RoundedCornerShape(11.dp)
-    val controlModifier = modifier.heightIn(min = SequoDesign.ControlHeight)
     val content: @Composable () -> Unit = {
         Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
             icon?.let { Icon(it, contentDescription = null, modifier = Modifier.size(21.dp)) }
@@ -88,22 +73,11 @@ internal fun MissionActionButton(
         }
     }
     if (outlined) {
-        OutlinedButton(
-            onClick = onClick,
-            modifier = controlModifier,
-            enabled = enabled,
-            shape = shape,
-            border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = if (enabled) 1f else 0.5f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = accent),
-        ) { content() }
+        RiderOutlineButton(onClick, modifier, enabled, colors = ButtonDefaults.outlinedButtonColors(contentColor = accent)) {
+            content()
+        }
     } else {
-        Button(
-            onClick = onClick,
-            modifier = controlModifier,
-            enabled = enabled,
-            shape = shape,
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = colors.onPrimary),
-        ) { content() }
+        RiderActionButton(onClick, modifier, enabled) { content() }
     }
 }
 
@@ -270,6 +244,35 @@ internal object RiderMissionIcons {
         curveTo(16.97f, 4f, 21f, 8.03f, 21f, 13f); close()
         moveTo(12f, 8f); verticalLineTo(13f); lineTo(15f, 15f)
         moveTo(10f, 1.5f); horizontalLineTo(14f)
+    }
+    val Wheel = missionIcon("Wheel") {
+        moveTo(21f, 12f); curveTo(21f, 17f, 17f, 21f, 12f, 21f)
+        curveTo(7f, 21f, 3f, 17f, 3f, 12f); curveTo(3f, 7f, 7f, 3f, 12f, 3f)
+        curveTo(17f, 3f, 21f, 7f, 21f, 12f); close()
+        moveTo(16.5f, 12f); curveTo(16.5f, 14.5f, 14.5f, 16.5f, 12f, 16.5f)
+        curveTo(9.5f, 16.5f, 7.5f, 14.5f, 7.5f, 12f)
+        curveTo(7.5f, 9.5f, 9.5f, 7.5f, 12f, 7.5f)
+        curveTo(14.5f, 7.5f, 16.5f, 9.5f, 16.5f, 12f); close()
+        moveTo(12f, 12f); verticalLineTo(7.5f)
+        moveTo(12f, 12f); lineTo(8.2f, 14.4f)
+        moveTo(12f, 12f); lineTo(15.8f, 14.4f)
+    }
+    val Wrench = missionIcon("Repair") {
+        moveTo(21f, 7f); lineTo(17.6f, 10.4f); lineTo(14f, 9.5f); lineTo(13.2f, 6f)
+        lineTo(16.5f, 2.7f)
+        curveTo(12f, 2.1f, 8.7f, 6.2f, 10.2f, 10.3f)
+        lineTo(3.9f, 16.8f); quadTo(2.4f, 18.3f, 3.9f, 19.8f)
+        quadTo(5.4f, 21.3f, 6.9f, 19.8f); lineTo(13.4f, 13.5f)
+        curveTo(17.8f, 15f, 21.5f, 11.6f, 21f, 7f); close()
+    }
+    val Rain = missionIcon("Heavy rain") {
+        moveTo(6.6f, 15f); quadTo(3f, 15f, 3f, 11.5f); quadTo(3f, 8f, 6.6f, 8f)
+        curveTo(7.4f, 4.7f, 10.6f, 3.3f, 13f, 4.4f)
+        quadTo(15.6f, 5.3f, 16.4f, 8f)
+        quadTo(21f, 7.5f, 21f, 11.6f); quadTo(21f, 15f, 17.8f, 15f); horizontalLineTo(6.6f)
+        moveTo(8f, 17.8f); lineTo(6.8f, 20.3f)
+        moveTo(12f, 17.8f); lineTo(10.8f, 20.3f)
+        moveTo(16f, 17.8f); lineTo(14.8f, 20.3f)
     }
     val Bolt = missionIcon("Service type") {
         moveTo(13f, 2f); lineTo(3f, 14f); horizontalLineTo(10f)

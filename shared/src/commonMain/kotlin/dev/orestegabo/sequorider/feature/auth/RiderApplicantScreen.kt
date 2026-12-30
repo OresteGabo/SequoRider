@@ -36,7 +36,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -44,10 +43,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequo.design.sequoBrandSymbolPainter
 import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.core.application.RiderApplicationReviewRequest
@@ -310,7 +309,7 @@ private fun ApplicantStatusUnavailable(
     onSupport: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    SequoPanel(Modifier.shadow(4.dp, SequoDesign.CardShape, spotColor = colors.onSurface.copy(alpha = 0.18f))) {
+    RiderCard(elevation = 3.dp) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -341,7 +340,7 @@ private fun ApplicantStatusUnavailable(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                SequoActionButton(onClick = onRefresh, enabled = !isRefreshing, modifier = Modifier.fillMaxWidth()) {
+                RiderActionButton(onClick = onRefresh, enabled = !isRefreshing, modifier = Modifier.fillMaxWidth()) {
                     if (isRefreshing) {
                         CircularProgressIndicator(Modifier.size(18.dp), color = colors.onSurfaceVariant, strokeWidth = 2.dp)
                     } else {
@@ -352,7 +351,7 @@ private fun ApplicantStatusUnavailable(
                         Modifier.padding(start = 8.dp),
                     )
                 }
-                SequoOutlineButton(onClick = onSupport, modifier = Modifier.fillMaxWidth()) {
+                RiderOutlineButton(onClick = onSupport, modifier = Modifier.fillMaxWidth()) {
                     Icon(RiderSettingsIcons.Support, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(applicantText("Contact support", "Contacter l’assistance"), Modifier.padding(start = 8.dp))
                 }
@@ -384,7 +383,7 @@ internal fun ApplicantPanel(
     alignment: Alignment.Horizontal = Alignment.Start,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    SequoPanel(modifier) {
+    RiderCard(modifier) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(SequoDesign.CardPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -424,7 +423,7 @@ internal fun ApplicantRefresh(
     onRefresh: () -> Unit,
     enabled: Boolean = !isRefreshing,
 ) {
-    SequoOutlineButton(onClick = onRefresh, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+    RiderOutlineButton(onClick = onRefresh, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         if (isRefreshing) {
             CircularProgressIndicator(Modifier.padding(end = 8.dp).size(16.dp), strokeWidth = 2.dp)
         }
