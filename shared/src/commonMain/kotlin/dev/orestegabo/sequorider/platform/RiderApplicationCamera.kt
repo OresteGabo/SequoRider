@@ -27,6 +27,7 @@ internal sealed interface RiderApplicationCameraResult {
 
 @Composable
 internal expect fun rememberRiderApplicationCamera(
+    captureHint: String? = null,
     onResult: (RiderApplicationCameraResult) -> Unit,
 ): () -> Unit
 

@@ -203,6 +203,15 @@ internal object RiderMissionIcons {
         quadTo(19.5f, 20.5f, 17f, 20.5f); curveTo(11f, 20.5f, 3.5f, 13f, 3.5f, 7f)
         quadTo(3.5f, 4.5f, 7f, 4f); close()
     }
+    val Camera = missionIcon("Camera") {
+        moveTo(4f, 6f); horizontalLineTo(7.7f); lineTo(9.6f, 3.5f); horizontalLineTo(14.4f)
+        lineTo(16.3f, 6f); horizontalLineTo(20f); quadTo(22f, 6f, 22f, 8f)
+        verticalLineTo(18f); quadTo(22f, 20f, 20f, 20f); horizontalLineTo(4f)
+        quadTo(2f, 20f, 2f, 18f); verticalLineTo(8f); quadTo(2f, 6f, 4f, 6f); close()
+        moveTo(12f, 17f); curveTo(14.2f, 17f, 16f, 15.2f, 16f, 13f)
+        curveTo(16f, 10.8f, 14.2f, 9f, 12f, 9f); curveTo(9.8f, 9f, 8f, 10.8f, 8f, 13f)
+        curveTo(8f, 15.2f, 9.8f, 17f, 12f, 17f); close()
+    }
     val Message = missionIcon("Message") {
         moveTo(6f, 4f); horizontalLineTo(18f); quadTo(20f, 4f, 20f, 6f)
         verticalLineTo(14f); quadTo(20f, 16f, 18f, 16f); horizontalLineTo(9f)

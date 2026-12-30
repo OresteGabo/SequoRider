@@ -27,10 +27,13 @@ internal suspend fun RiderMissionRepository.reportProblemWithReadback(
     val submitted = riderRequest { reportProblem(mission.id, report) }
     submitted.getOrNull()?.takeIf {
         it.id == mission.id && !it.courierId.isNullOrBlank() && it.courierId == mission.courierId && it.status == MissionStatus.PROBLEM_REPORTED
-    }?.let { return RiderProblemReportResult.Active(it) }
+    }?.takeIf { report.draft.photo == null || it.incident?.photoAttached == true }
+        ?.let { return RiderProblemReportResult.Active(it) }
 
     val receipt = riderRequest { getProblemReceipt(mission.id, report.idempotencyKey) }.getOrNull()
-    if (receipt != null) return RiderProblemReportResult.Receipt(receipt)
+    if (receipt != null && (report.draft.photo == null || receipt.photoAttached)) {
+        return RiderProblemReportResult.Receipt(receipt)
+    }
 
     val failure = submitted.exceptionOrNull()
     val statusCode = (failure as? RiderMissionApiException)?.statusCode

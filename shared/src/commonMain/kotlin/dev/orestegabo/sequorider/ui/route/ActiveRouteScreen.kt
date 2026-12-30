@@ -93,6 +93,7 @@ fun ActiveRouteScreen(
     onOpenDeliveryProof: (RiderMission) -> Unit,
     onConfirmRelayDeposit: (mission: RiderMission, slotCode: String, proof: String) -> Unit,
     onReportProblem: (RiderMission, RiderProblemDraft) -> Unit,
+    onOpenDeliveryIncident: (RiderMission) -> Unit,
     onCancelMission: (RiderMission, String) -> Unit,
     modifier: Modifier = Modifier,
     actionErrorText: RiderText? = null,
@@ -193,6 +194,9 @@ fun ActiveRouteScreen(
 
     val problemReasons = step.problemReasons()
     val canReportProblem = problemReasons.isNotEmpty()
+    val openProblemReport: () -> Unit = {
+        if (step == RiderMissionStep.Pickup) problemDialogOpen = true else onOpenDeliveryIncident(mission)
+    }
     val canCancel = step == RiderMissionStep.Pickup && mission.pickupAt == null && mission.assignmentAttempt != null
     val operatorPickup = step == RiderMissionStep.Pickup && mission.operatorPickupRequired
     val waitingForOperations = step == RiderMissionStep.SequoReceipt || mission.status == MissionStatus.DEPOSITED_AT_RELAY ||
@@ -237,9 +241,8 @@ fun ActiveRouteScreen(
     }
     val actionError = if (actionFailed || actionErrorText != null) actionErrorText ?: RiderText.MissionActionFailed else null
     val homeDelivery = step == RiderMissionStep.HomeDelivery
-    if (canReportProblem && problemDialogOpen && !actionsDisabled) {
-        RiderProblemDialog(
-            title = if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem,
+    if (step == RiderMissionStep.Pickup && problemDialogOpen && !actionsDisabled) {
+        RiderPickupProblemReportDialog(
             reasons = problemReasons,
             retryDraft = retryProblemDraft,
             onDismiss = { problemDialogOpen = false },
@@ -314,7 +317,7 @@ fun ActiveRouteScreen(
     val reportDeliveryProblem: (@Composable () -> Unit)? = if (homeDelivery && canReportProblem) {
         {
             TextButton(
-                onClick = { problemDialogOpen = true },
+                onClick = openProblemReport,
                 enabled = !actionsDisabled,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(appText(RiderText.ReportDeliveryProblem)) }
@@ -437,7 +440,7 @@ fun ActiveRouteScreen(
                                     custodyNote = custodyNote,
                                     onCustodyNoteChange = { custodyNote = sanitizePickupText(it, MaxCustodyNoteLength) },
                                     enabled = !actionsDisabled,
-                                    onReportProblem = { problemDialogOpen = true },
+                                    onReportProblem = openProblemReport,
                                     onCancel = if (canCancel) ({ cancelDialogOpen = true }) else null,
                                 )
                             } else if (!operatorPickup) {
@@ -462,7 +465,7 @@ fun ActiveRouteScreen(
                                 onProofChange = { relayProof = sanitizePickupText(it, MaxCustodyNoteLength) },
                                 enabled = !actionsDisabled,
                                 relayAssigned = hasAssignedRelay,
-                                onReportProblem = { problemDialogOpen = true },
+                                onReportProblem = openProblemReport,
                             )
                         }
                         RiderMissionStep.SequoReceipt -> Text(appText(
@@ -483,13 +486,13 @@ fun ActiveRouteScreen(
                     if (operatorPickup) {
                         PickupExceptionActions(
                             enabled = !actionsDisabled,
-                            onReportProblem = { problemDialogOpen = true },
+                            onReportProblem = openProblemReport,
                             onCancel = if (canCancel) ({ cancelDialogOpen = true }) else null,
                             operatorPickup = true,
                         )
                     } else if (!merchantPickupForm) {
                         if (canReportProblem && !relayDeposit && !homeDelivery) {
-                            TextButton(onClick = { problemDialogOpen = true }, enabled = !actionsDisabled) {
+                            TextButton(onClick = openProblemReport, enabled = !actionsDisabled) {
                                 Text(appText(if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem))
                             }
                         }

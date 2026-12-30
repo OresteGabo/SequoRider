@@ -8,18 +8,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,7 +40,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
@@ -82,8 +76,7 @@ internal fun RiderMissionStep.problemReasons(): List<RiderProblemReason> = when 
 }
 
 @Composable
-internal fun RiderProblemDialog(
-    title: RiderText,
+internal fun RiderPickupProblemReportDialog(
     reasons: List<RiderProblemReason>,
     retryDraft: RiderProblemDraft?,
     onDismiss: () -> Unit,
@@ -91,13 +84,12 @@ internal fun RiderProblemDialog(
 ) {
     var reason by remember(retryDraft) { mutableStateOf(retryDraft?.reason?.takeIf { it in reasons }) }
     var note by remember(retryDraft) { mutableStateOf(retryDraft?.note.orEmpty()) }
-    val isPickup = title == RiderText.CannotPickup
-    val canSubmit = reason != null && (reason != RiderProblemReason.OTHER || note.isNotBlank())
-    val submit: () -> Unit = {
-        reason?.let { onSubmit(RiderProblemDraft(it, note.trim().ifBlank { null })) }
-    }
-    val fields: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(if (isPickup) 14.dp else 8.dp)) {
+    RiderPickupProblemDialog(
+        onDismiss = onDismiss,
+        onSubmit = { reason?.let { onSubmit(RiderProblemDraft(it, note.trim().ifBlank { null })) } },
+        canSubmit = reason != null && (reason != RiderProblemReason.OTHER || note.isNotBlank()),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Column(Modifier.selectableGroup()) {
                 for (option in reasons) {
                     Row(
@@ -107,49 +99,20 @@ internal fun RiderProblemDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         RadioButton(selected = reason == option, onClick = null)
-                        Text(
-                            appText(option.title),
-                            style = if (isPickup) MaterialTheme.typography.bodyLarge else LocalTextStyle.current,
-                        )
+                        Text(appText(option.title), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
-            val label = if (reason == RiderProblemReason.OTHER) RiderText.FieldNoteRequired else RiderText.FieldNoteOptional
-            if (isPickup) {
-                PickupDialogField(
-                    value = note,
-                    onValueChange = { note = it.take(MaxProblemNoteLength) },
-                    label = label,
-                    placeholder = RiderText.PickupProblemNotePlaceholder,
-                    labelStyle = MaterialTheme.typography.titleMedium,
-                    minLines = 2,
-                )
-            } else {
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it.take(MaxProblemNoteLength) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(appText(label)) },
-                    maxLines = 3,
-                )
-            }
+            PickupDialogField(
+                value = note,
+                onValueChange = { note = it.take(MaxProblemNoteLength) },
+                label = if (reason == RiderProblemReason.OTHER) RiderText.FieldNoteRequired else RiderText.FieldNoteOptional,
+                placeholder = RiderText.PickupProblemNotePlaceholder,
+                labelStyle = MaterialTheme.typography.titleMedium,
+                minLines = 2,
+            )
         }
     }
-    if (isPickup) {
-        RiderPickupProblemDialog(onDismiss = onDismiss, onSubmit = submit, canSubmit = canSubmit, fields = fields)
-        return
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(appText(title)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) { fields() }
-        },
-        confirmButton = {
-            SequoActionButton(onClick = submit, enabled = canSubmit) { Text(appText(RiderText.ConfirmProblem)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(appText(RiderText.Dismiss)) } },
-    )
 }
 
 @Composable
@@ -194,6 +157,9 @@ internal fun RiderIncidentDetails(incident: RiderIncident?, reference: String, a
     }
     if (assignmentReleased) {
         if (incident != null) IncidentParcelHolder(incident)
+        if (incident?.photoAttached == true) {
+            Text(appText(RiderText.IncidentPhotoAttached), style = MaterialTheme.typography.labelLarge)
+        }
         TextButton(onClick = copyReference) { Text(appText(RiderText.CopyMissionReference)) }
     } else {
         val colors = MaterialTheme.colorScheme
@@ -218,6 +184,10 @@ internal fun RiderIncidentDetails(incident: RiderIncident?, reference: String, a
                 }
             }
             incident?.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (incident?.photoAttached == true) {
+                Text(appText(RiderText.IncidentPhotoAttached), style = MaterialTheme.typography.labelLarge,
+                    color = missionAccent())
+            }
             val instruction = when (incident?.nextAction) {
                 RiderIncidentAction.KEEP_PARCEL_AND_CONTACT_OPERATIONS -> RiderText.FieldKeepParcel
                 RiderIncidentAction.WAIT_FOR_OPERATIONS -> RiderText.FieldWaitForOperations
@@ -292,7 +262,7 @@ private fun incidentCircleIcon(name: String, isInformation: Boolean) = incidentO
     }
 }
 
-private val incidentPhoneIcon = incidentOutlineIcon("Unreachable recipient") {
+internal val incidentPhoneIcon = incidentOutlineIcon("Unreachable recipient") {
     moveTo(19.8f, 16.6f)
     lineTo(16.2f, 14.4f)
     quadTo(15.5f, 13.9f, 14.9f, 14.5f)
@@ -345,7 +315,7 @@ internal fun IncidentDetailsToggle(expanded: Boolean, onClick: () -> Unit) {
     }
 }
 
-private val RiderProblemReason.title: RiderText
+internal val RiderProblemReason.title: RiderText
     get() = when (this) {
         RiderProblemReason.PACKAGE_MISSING -> RiderText.FieldParcelMissing
         RiderProblemReason.PACKAGE_DAMAGED -> RiderText.FieldParcelDamaged

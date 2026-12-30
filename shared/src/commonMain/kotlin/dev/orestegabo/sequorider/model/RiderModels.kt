@@ -151,6 +151,7 @@ data class RiderMission(
     val offerExpiresAt: String? = null,
     val offerTiming: RiderOfferTiming? = null,
     val offerFareCfa: Int? = null,
+    val operationsSupportPhone: String? = null,
 ) {
     val displayReference: String get() = publicReference?.takeIf(String::isNotBlank) ?: code
     val displayOrderReference: String get() = orderReference?.takeIf(String::isNotBlank) ?: orderId

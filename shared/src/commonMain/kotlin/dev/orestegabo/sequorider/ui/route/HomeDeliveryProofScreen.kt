@@ -66,6 +66,11 @@ import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.ui.chrome.riderChevronBackIcon
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
 
+internal class HomeDeliveryProofDraft {
+    val pin = mutableStateOf("")
+    val note = mutableStateOf("")
+}
+
 @Composable
 internal fun HomeDeliveryProofScreen(
     mission: RiderMission?,
@@ -81,6 +86,7 @@ internal fun HomeDeliveryProofScreen(
     confirmed: Boolean = false,
     onDone: () -> Unit = onBack,
     onRefresh: (() -> Unit)? = null,
+    retainedDraft: HomeDeliveryProofDraft? = null,
 ) {
     val assignment = mission?.takeIf {
         !it.courierId.isNullOrBlank() && it.destinationType == MissionDestinationType.CUSTOMER_ADDRESS &&
@@ -88,8 +94,11 @@ internal fun HomeDeliveryProofScreen(
     }
     val visibleAssignment = assignment.takeUnless { isOffline || confirmed }
     val requiresPin = ProofRequirement.DELIVERY_PIN in assignment?.proofRequirements.orEmpty()
-    var pin by remember(assignment?.id, assignment?.courierId, assignment?.assignmentAttempt, requiresPin) { mutableStateOf("") }
-    var note by remember(assignment?.id, assignment?.courierId, assignment?.assignmentAttempt, requiresPin) { mutableStateOf("") }
+    val draft = retainedDraft ?: remember(assignment?.id, assignment?.courierId, assignment?.assignmentAttempt, requiresPin) {
+        HomeDeliveryProofDraft()
+    }
+    var pin by draft.pin
+    var note by draft.note
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val unconfirmed = actionError == RiderText.DeliveryUnconfirmed

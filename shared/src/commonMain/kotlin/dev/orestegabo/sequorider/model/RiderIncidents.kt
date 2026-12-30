@@ -11,7 +11,13 @@ enum class RiderProblemReason(val legacyLabel: String) {
     OTHER("Other field problem"),
 }
 
-data class RiderProblemDraft(val reason: RiderProblemReason, val note: String?)
+data class RiderProblemDraft(
+    val reason: RiderProblemReason,
+    val note: String?,
+    val photo: RiderIncidentPhoto? = null,
+)
+
+class RiderIncidentPhoto internal constructor(internal val jpeg: ByteArray)
 
 data class RiderProblemReport(
     val draft: RiderProblemDraft,
@@ -33,11 +39,13 @@ data class RiderIncident(
     val awaitingOperations: Boolean,
     val reason: RiderProblemReason? = null,
     val note: String? = null,
+    val photoAttached: Boolean = false,
 )
 
 data class RiderProblemReceipt(
     val assignmentReleased: Boolean,
     val incident: RiderIncident?,
+    val photoAttached: Boolean = incident?.photoAttached == true,
 )
 
 data class RiderReleasedAssignment(val reference: String, val incident: RiderIncident?)

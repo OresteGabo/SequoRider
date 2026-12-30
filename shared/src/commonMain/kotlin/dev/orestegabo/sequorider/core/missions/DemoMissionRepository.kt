@@ -136,6 +136,7 @@ open class FakeRiderMissionRepository(
                     awaitingOperations = true,
                     reason = report.draft.reason,
                     note = report.draft.note,
+                photoAttached = report.draft.photo != null,
                 ),
             )
         }

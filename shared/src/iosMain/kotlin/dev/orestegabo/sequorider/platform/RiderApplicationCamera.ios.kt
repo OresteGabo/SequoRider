@@ -57,6 +57,7 @@ import platform.darwin.NSObject
 
 @Composable
 internal actual fun rememberRiderApplicationCamera(
+    captureHint: String?,
     onResult: (RiderApplicationCameraResult) -> Unit,
 ): () -> Unit {
     val result = rememberUpdatedState(onResult)

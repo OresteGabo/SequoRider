@@ -80,6 +80,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal actual fun rememberRiderApplicationCamera(
+    captureHint: String?,
     onResult: (RiderApplicationCameraResult) -> Unit,
 ): () -> Unit {
     var open by remember { mutableStateOf(false) }
@@ -99,14 +100,14 @@ internal actual fun rememberRiderApplicationCamera(
                 decorFitsSystemWindows = false,
             ),
         ) {
-            RiderCameraDialog(::finish)
+            RiderCameraDialog(captureHint, ::finish)
         }
     }
     return { open = true }
 }
 
 @Composable
-private fun RiderCameraDialog(onResult: (RiderApplicationCameraResult) -> Unit) {
+private fun RiderCameraDialog(captureHint: String?, onResult: (RiderApplicationCameraResult) -> Unit) {
     val context = LocalContext.current
     val manager = context.packageManager
     val backAvailable = remember(manager) { manager.hasSystemFeature(PackageManager.FEATURE_CAMERA) }
@@ -196,7 +197,10 @@ private fun RiderCameraDialog(onResult: (RiderApplicationCameraResult) -> Unit) 
                     }
                 } else {
                     Text(
-                        applicantText("Keep the document or face in frame. Avoid glare.", "Cadrez le document ou le visage et évitez les reflets."),
+                        captureHint ?: applicantText(
+                            "Keep the document or face in frame. Avoid glare.",
+                            "Cadrez le document ou le visage et évitez les reflets.",
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     SequoActionButton(

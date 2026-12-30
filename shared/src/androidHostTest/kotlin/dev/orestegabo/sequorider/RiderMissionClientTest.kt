@@ -21,6 +21,7 @@ import dev.orestegabo.sequorider.model.DemoRiderData
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.ProofRequirement
 import dev.orestegabo.sequorider.model.RiderParcelHolder
+import dev.orestegabo.sequorider.model.RiderIncidentPhoto
 import dev.orestegabo.sequorider.model.RiderProblemDraft
 import dev.orestegabo.sequorider.model.RiderProblemReason
 import dev.orestegabo.sequorider.model.RiderWorkBlockReason
@@ -28,12 +29,15 @@ import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.platform.RiderMapPin
 import dev.orestegabo.sequorider.ui.route.directionsTarget
 import dev.orestegabo.sequorider.ui.route.navigationStop
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import javax.imageio.ImageIO
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -801,6 +805,67 @@ class RiderMissionClientTest {
             assertTrue(repo.getProblemReceipt(mission.id)?.assignmentReleased == true)
             assertEquals(2, writes.size)
         } finally { client.close(); server.stop(0) }
+    }
+
+    @Test
+    fun incidentPhotoUsesTheScopedMultipartReportAndConfirmsAttachmentAfterResponseLoss() = runBlocking {
+        val path = "/api/rider/missions/mission-with-incident/problem"
+        val revision = "2026-11-08T10:00:00Z"
+        val jpeg = ByteArrayOutputStream().use { output ->
+            check(ImageIO.write(BufferedImage(48, 32, BufferedImage.TYPE_INT_RGB), "jpeg", output))
+            output.toByteArray()
+        }
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val writes = AtomicInteger()
+        val requests = CopyOnWriteArrayList<String>()
+        server.createContext(path) { exchange ->
+            val authorization = exchange.requestHeaders.getFirst("Authorization")
+            val result: Pair<Int, String> = when {
+                authorization != "Bearer rider-fixture" -> 401 to "{}"
+                exchange.requestMethod == "POST" -> {
+                    writes.incrementAndGet()
+                    val type = exchange.requestHeaders.getFirst("Content-Type").orEmpty()
+                    val body = exchange.requestBody.readBytes().toString(Charsets.ISO_8859_1)
+                    val valid = type.startsWith("multipart/form-data") &&
+                        "name=report" in body && "Content-Type: application/json" in body &&
+                        "RECIPIENT_UNREACHABLE" in body && revision in body && "Nobody answered." in body &&
+                        "name=evidenceSource" in body && "CAMERA_CAPTURE" in body &&
+                        "name=photo" in body && "Content-Type: image/jpeg" in body &&
+                        jpeg.toString(Charsets.ISO_8859_1) in body
+                    requests += if (valid) "photo report" else "unexpected upload"
+                    503 to "{}"
+                }
+                writes.get() == 1 && exchange.requestURI.rawQuery?.startsWith("idempotencyKey=mission-with-incident-problem-") == true -> {
+                    requests += "scoped receipt"
+                    200 to """{"assignmentReleased":false,"photoAttached":true,"incident":{
+                        "holder":"RIDER","nextAction":"KEEP_PARCEL_AND_CONTACT_OPERATIONS","photoAttached":true}}"""
+                }
+                else -> 404 to "{}"
+            }
+            val (status, json) = result
+            val response = json.toByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(status, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        server.start()
+        val client = RiderMissionApiClient("http://127.0.0.1:${server.address.port}", { "rider-fixture" })
+        try {
+            val repo = NetworkRiderMissionRepository(client)
+            val assigned = DemoRiderData.missions.first().copy(
+                id = "mission-with-incident", updatedAt = revision, status = MissionStatus.PICKED_UP_FROM_SELLER,
+            )
+            val draft = RiderProblemDraft(RiderProblemReason.RECIPIENT_UNREACHABLE, "Nobody answered.", RiderIncidentPhoto(jpeg))
+            val outcome = repo.reportProblemWithReadback(assigned, assigned.fieldProblemReport(draft))
+            assertTrue(outcome is RiderProblemReportResult.Receipt)
+            assertTrue(outcome.receipt.photoAttached)
+            assertTrue(outcome.receipt.incident?.photoAttached == true)
+            assertEquals(listOf("photo report", "scoped receipt"), requests.toList())
+            assertEquals(1, writes.get())
+        } finally {
+            client.close()
+            server.stop(0)
+        }
     }
 
     @Test

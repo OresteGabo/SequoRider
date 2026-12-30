@@ -24,6 +24,9 @@ import dev.orestegabo.sequorider.model.RiderStopLocation
 import dev.orestegabo.sequorider.model.RiderWorkAvailability
 import dev.orestegabo.sequorider.model.RiderWorkBlockReason
 import dev.orestegabo.sequorider.model.RouteStop
+import dev.orestegabo.sequorider.core.network.defaultNetworkJson
+import dev.orestegabo.sequorider.platform.RiderApplicationDocumentLimit
+import dev.orestegabo.sequorider.platform.isRiderApplicationJpeg
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.ClientRequestException
@@ -31,15 +34,20 @@ import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.ServerResponseException
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.accept
 import io.ktor.client.request.bearerAuth
 import io.ktor.http.contentType
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
@@ -150,14 +158,37 @@ class RiderMissionApiClient(
     suspend fun depositAtRelay(missionId: String, proofMetadata: String?, idempotencyKey: String?, relayPointId: String? = null, lockerCode: String? = null): RiderMission =
         postMission(missionId, "relay-deposit", ProofRequest(proofMetadata = proofMetadata, idempotencyKey = idempotencyKey, relayPointId = relayPointId, lockerCode = lockerCode))
 
-    suspend fun reportProblem(missionId: String, report: RiderProblemReport): RiderMission =
-        postMission(missionId, "problem", ProblemRequest(
+    suspend fun reportProblem(missionId: String, report: RiderProblemReport): RiderMission {
+        val request = ProblemRequest(
             reason = listOfNotNull(report.draft.reason.legacyLabel, report.draft.note).joinToString(". "),
             reasonCode = report.draft.reason.name,
             note = report.draft.note,
             expectedUpdatedAt = report.expectedUpdatedAt,
             idempotencyKey = report.idempotencyKey,
-        ))
+        )
+        val photo = report.draft.photo?.jpeg ?: return postMission(missionId, "problem", request)
+        require(photo.size <= RiderApplicationDocumentLimit && isRiderApplicationJpeg(photo))
+        require(!report.expectedUpdatedAt.isNullOrBlank() && report.idempotencyKey.isNotBlank())
+        val multipart = MultiPartFormDataContent(formData {
+            append("report", defaultNetworkJson.encodeToString(ProblemRequest.serializer(), request),
+                Headers.build { append(HttpHeaders.ContentType, ContentType.Application.Json.toString()) })
+            append("evidenceSource", "CAMERA_CAPTURE")
+            append("photo", photo, Headers.build {
+                append(HttpHeaders.ContentType, ContentType.Image.JPEG.toString())
+                append(HttpHeaders.ContentDisposition, "filename=incident.jpg")
+            })
+        })
+        return httpClient.post(apiUrl("rider/missions/$missionId/problem")) {
+            bearer()
+            accept(ContentType.Application.Json)
+            timeout {
+                requestTimeoutMillis = 120_000L
+                socketTimeoutMillis = 120_000L
+            }
+            contentType(multipart.contentType)
+            setBody(multipart)
+        }.body<DeliveryMissionDto>().toModel()
+    }
 
     suspend fun getProblemReceipt(missionId: String, idempotencyKey: String?): RiderProblemReceipt? = try {
         httpClient.get(apiUrl("rider/missions/$missionId/problem")) {
@@ -335,6 +366,7 @@ private data class DeliveryMissionDto(
     val offerFareCfa: Int? = null,
     val assignmentAttempt: Long? = null,
     val offerMap: OfferMapDto? = null,
+    val operationsSupportPhone: String? = null,
 ) {
     fun toModel(includeRecipientDetails: Boolean = false): RiderMission {
         val scopedDetail = includeRecipientDetails && !courierId.isNullOrBlank()
@@ -458,6 +490,7 @@ private data class DeliveryMissionDto(
                     pickupAt == null && relayDepositedAt == null && deliveredAt == null
             },
             currentStop = currentStop,
+            operationsSupportPhone = operationsSupportPhone?.takeIf { scopedDetail && it.matches(E164SupportNumber) },
             incident = incident?.toModel(),
             offerMap = offerMap?.takeIf { includeRecipientDetails && status == MissionStatus.OFFERED_TO_COURIER }?.toModel(),
             consolidationReceipt = receipt?.let {
@@ -546,6 +579,7 @@ private data class IncidentDto(
     val awaitingOperations: Boolean = false,
     val reasonCode: String? = null,
     val note: String? = null,
+    val photoAttached: Boolean = false,
 ) {
     fun toModel() = RiderIncident(
         holder = RiderParcelHolder.entries.firstOrNull { it.name == holder } ?: RiderParcelHolder.UNKNOWN,
@@ -553,13 +587,20 @@ private data class IncidentDto(
         awaitingOperations = awaitingOperations,
         reason = RiderProblemReason.entries.firstOrNull { it.name == reasonCode },
         note = note?.trim()?.takeIf(String::isNotBlank),
+        photoAttached = photoAttached,
     )
 }
 
 @Serializable
-private data class ProblemReceiptDto(val assignmentReleased: Boolean, val incident: IncidentDto? = null) {
-    fun toModel() = RiderProblemReceipt(assignmentReleased, incident?.toModel())
+private data class ProblemReceiptDto(
+    val assignmentReleased: Boolean,
+    val incident: IncidentDto? = null,
+    val photoAttached: Boolean = false,
+) {
+    fun toModel() = RiderProblemReceipt(assignmentReleased, incident?.toModel(), photoAttached || incident?.photoAttached == true)
 }
+
+private val E164SupportNumber = Regex("[+][1-9][0-9]{6,14}")
 
 private fun createMissionHttpClient(json: Json = Json { ignoreUnknownKeys = true; isLenient = true }): HttpClient =
     HttpClient {

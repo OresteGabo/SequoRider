@@ -7,7 +7,7 @@
 	<key>GIDClientID</key>
 	<string>92804430098-76fv9fnb868enoqhpf9v954rvuogfhqk.apps.googleusercontent.com</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Take the photos needed to verify your SequoRider application.</string>
+	<string>Take photos in SequoRider to verify your application or document a delivery incident.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Show your position and calculate the route to your next stop while you use the offline map.</string>
 	<key>LSApplicationQueriesSchemes</key>

@@ -26,6 +26,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -117,6 +118,8 @@ import dev.orestegabo.sequorider.model.PayoutHistoryItem
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderProblemDraft
 import dev.orestegabo.sequorider.model.RiderProblemReceipt
+import dev.orestegabo.sequorider.model.RiderProblemReason
+import dev.orestegabo.sequorider.model.RiderProblemReport
 import dev.orestegabo.sequorider.model.RiderReleasedAssignment
 import dev.orestegabo.sequorider.model.RiderNotification
 import dev.orestegabo.sequorider.model.RiderNotificationPreference
@@ -149,8 +152,9 @@ import dev.orestegabo.sequorider.ui.payout.PayoutScreen
 import dev.orestegabo.sequorider.ui.payout.RiderWithdrawalScreen
 import dev.orestegabo.sequorider.ui.route.ActiveRouteScreen
 import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofScreen
-import dev.orestegabo.sequorider.ui.route.RiderMissionStep
-import dev.orestegabo.sequorider.ui.route.RiderProblemDialog
+import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofDraft
+import dev.orestegabo.sequorider.ui.route.IncidentReportScreen
+import dev.orestegabo.sequorider.ui.route.riderMissionStep
 import dev.orestegabo.sequorider.ui.route.problemReasons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -289,6 +293,10 @@ fun SequoRiderShell(
     var trackedProblem by remember(missionRepository) { mutableStateOf<TrackedProblem?>(null) }
     var releasedAssignment by remember(missionRepository) { mutableStateOf<RiderReleasedAssignment?>(null) }
     var deliveryProof by remember(missionRepository) { mutableStateOf<DeliveryProofVisit?>(null) }
+    val proofDraft = remember(deliveryProof?.missionId, deliveryProof?.courierId, deliveryProof?.pickupAt) {
+        HomeDeliveryProofDraft()
+    }
+    var incidentVisit by remember(missionRepository) { mutableStateOf<IncidentReportVisit?>(null) }
     var detailRetry by remember(missionRepository) { mutableStateOf(0) }
     var detailReadNeedsRetry by remember(missionRepository) { mutableStateOf(false) }
     var payoutSummary by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<PayoutSummary?>(if (useLocalDemo) DemoRiderData.payoutSummary else null) }
@@ -605,9 +613,20 @@ fun SequoRiderShell(
         if (confirmed == true) confirmCancellation(attempt)
     }
 
+    fun closeRecordedIncident(missionId: String) {
+        if (incidentVisit?.assignment?.id == missionId) {
+            incidentVisit = null
+            deliveryProof = null
+        }
+    }
+
     fun applyProblemReceipt(tracked: TrackedProblem, receipt: RiderProblemReceipt) {
-        if (selectedMissionId != tracked.missionId || trackedProblem?.missionId != tracked.missionId) return
-        trackedProblem = tracked.copy(unconfirmedDraft = null)
+        if (selectedMissionId != tracked.missionId || trackedProblem?.missionId != tracked.missionId ||
+            trackedProblem?.idempotencyKey != tracked.idempotencyKey
+        ) return
+        if (tracked.unconfirmedDraft?.photo != null && !receipt.photoAttached) return
+        trackedProblem = tracked.copy(unconfirmedReport = null)
+        closeRecordedIncident(tracked.missionId)
         missionActionError = null
         if (receipt.assignmentReleased) {
             forgetActiveRoute(tracked.missionId)
@@ -1189,8 +1208,10 @@ fun SequoRiderShell(
 
     fun reportFieldProblem(mission: RiderMission, draft: RiderProblemDraft) {
         if (!canMutateRoute(mission)) return
-        val report = mission.fieldProblemReport(draft)
-        val tracked = TrackedProblem(mission.id, mission.courierId, mission.displayReference, report.idempotencyKey, report.draft)
+        val retry = trackedProblem?.takeIf { it.missionId == mission.id && it.courierId == mission.courierId }
+            ?.unconfirmedReport?.takeIf { incidentVisit?.matches(mission) == true }
+        val report = retry ?: mission.fieldProblemReport(draft)
+        val tracked = TrackedProblem(mission.id, mission.courierId, mission.displayReference, report.idempotencyKey, report)
         selectActiveRoute(mission)
         trackedProblem = tracked
         releasedAssignment = null
@@ -1205,7 +1226,8 @@ fun SequoRiderShell(
                         when (result) {
                             is RiderProblemReportResult.Active -> {
                                 missions = missions.replaceMission(result.mission)
-                                if (trackedProblem == tracked) trackedProblem = tracked.copy(unconfirmedDraft = null)
+                                if (trackedProblem == tracked) trackedProblem = tracked.copy(unconfirmedReport = null)
+                                closeRecordedIncident(mission.id)
                             }
                             is RiderProblemReportResult.Receipt -> applyProblemReceipt(tracked, result.receipt)
                         }
@@ -1213,11 +1235,15 @@ fun SequoRiderShell(
                         detailRetry++
                     }
                     .onFailure { error ->
-                        missionActionError = when (error) {
-                            is RiderProblemUnconfirmedException -> RiderText.FieldReportUnconfirmed
-                            else -> if (error is RiderMissionApiException && error.statusCode == 409) {
-                                RiderText.FieldReportRouteChanged
-                            } else missionActionText(error)
+                        if (error !is RiderProblemUnconfirmedException && trackedProblem == tracked) {
+                            trackedProblem = tracked.copy(unconfirmedReport = null)
+                        }
+                        val code = (error as? RiderMissionApiException)?.statusCode
+                        missionActionError = when {
+                            error is RiderProblemUnconfirmedException -> RiderText.FieldReportUnconfirmed
+                            code == 409 -> RiderText.FieldReportRouteChanged
+                            code in setOf(413, 415, 422) && report.draft.photo != null -> RiderText.IncidentPhotoRejected
+                            else -> missionActionText(error)
                         }
                         if (riderAccessDenied(error)) {
                             missionReadFailed(error)
@@ -1230,6 +1256,17 @@ fun SequoRiderShell(
                 missionActionInProgressId = null
             }
         }
+    }
+
+    fun openDeliveryIncident(mission: RiderMission) {
+        if (!canMutateRoute(mission) || mission.status != MissionStatus.PICKED_UP_FROM_SELLER ||
+            mission.incident?.awaitingOperations == true
+        ) return
+        val step = riderMissionStep(mission.status, mission.destinationType)
+        val reasons = step.problemReasons()
+        if (reasons.isEmpty()) return
+        if (trackedProblem?.takeIf { it.missionId == mission.id }?.unconfirmedReport == null) missionActionError = null
+        incidentVisit = IncidentReportVisit(mission, reasons)
     }
 
     fun changeLanguage(selected: AppLanguage) {
@@ -1474,6 +1511,47 @@ fun SequoRiderShell(
             return@CompositionLocalProvider
         }
 
+        val reportVisit = incidentVisit?.takeIf {
+            currentSection == RiderSection.ActiveRoute && it.assignment.id == selectedMissionId
+        }
+        if (reportVisit != null) {
+            val submitting = missionActionInProgressId == reportVisit.assignment.id
+            val denied = missionsAccessDenied || detailDenied
+            val disconnected = missionsOffline || networkAvailable == false
+            val current = detailMission?.takeIf {
+                reportVisit.matches(it) && it.incident?.awaitingOperations != true && !denied && !disconnected
+            }
+            val canSend = current?.let(::canMutateRoute) == true && !detailLoading
+            val retry = trackedProblem?.takeIf {
+                it.missionId == reportVisit.assignment.id && it.courierId == reportVisit.assignment.courierId
+            }?.unconfirmedDraft
+            val problem = when {
+                denied -> RiderText.MissionReadDenied
+                disconnected -> RiderText.OfflineMissions
+                missionActionError != null -> missionActionError
+                current == null && !detailLoading -> routeReadMessage ?: RiderText.FieldReportRouteChanged
+                else -> null
+            }
+            key(reportVisit.assignment.id, reportVisit.assignment.courierId, reportVisit.assignment.pickupAt) {
+                IncidentReportScreen(
+                    mission = current ?: reportVisit.assignment,
+                    reasons = reportVisit.reasons,
+                    retryDraft = retry,
+                    submitting = submitting,
+                    canSend = canSend,
+                    problem = problem,
+                    onBack = {
+                        incidentVisit = null
+                        missionActionError = null
+                    },
+                    onRetryRead = (::refreshDetail).takeUnless { denied || submitting || detailLoading },
+                    onSubmit = { draft -> if (canSend) reportFieldProblem(current, draft) },
+                    modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+                )
+            }
+            return@CompositionLocalProvider
+        }
+
         val proofVisit = deliveryProof?.takeIf {
             currentSection == RiderSection.ActiveRoute && it.missionId == selectedMissionId
         }
@@ -1495,7 +1573,6 @@ fun SequoRiderShell(
                 else -> null
             }
             val canSubmit = !confirmed && proofMission?.let(::canMutateRoute) == true
-            var proofProblemOpen by remember(proofVisit) { mutableStateOf(false) }
 
             fun closeProof() {
                 if (proofBusy && !confirmed) return
@@ -1520,7 +1597,7 @@ fun SequoRiderShell(
                 confirmed = confirmed,
                 onBack = ::closeProof,
                 onDone = ::closeProof,
-                onProblem = { if (canSubmit) proofProblemOpen = true },
+                onProblem = { if (canSubmit) openDeliveryIncident(proofMission) },
                 onRefresh = (::refreshDetail).takeUnless { proofBusy || confirmed || proofDenied },
                 onConfirm = { pin, note ->
                     val mission = proofMission?.takeIf { canSubmit && canMutateRoute(it) }
@@ -1544,20 +1621,8 @@ fun SequoRiderShell(
                     }
                 },
                 modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+                retainedDraft = proofDraft,
             )
-            if (proofProblemOpen && proofMission != null && canSubmit) {
-                RiderProblemDialog(
-                    title = RiderText.ReportDeliveryProblem,
-                    reasons = RiderMissionStep.HomeDelivery.problemReasons(),
-                    retryDraft = trackedProblem?.takeIf { it.missionId == proofMission.id }?.unconfirmedDraft,
-                    onDismiss = { proofProblemOpen = false },
-                    onSubmit = { draft ->
-                        proofProblemOpen = false
-                        deliveryProof = null
-                        reportFieldProblem(proofMission, draft)
-                    },
-                )
-            }
             return@CompositionLocalProvider
         }
 
@@ -1911,6 +1976,7 @@ fun SequoRiderShell(
                                 }
                             },
                             onReportProblem = ::reportFieldProblem,
+                            onOpenDeliveryIncident = ::openDeliveryIncident,
                             onBackToMissions = {
                                 selectedMissionId?.let(::forgetActiveRoute)
                                 selectedMissionId = null
@@ -2038,13 +2104,26 @@ private fun RiderMission.matchesOffer(selection: OfferSelection?): Boolean =
 private fun List<RiderMission>.replaceMission(updated: RiderMission): List<RiderMission> =
     map { mission -> if (mission.id == updated.id) updated else mission }
 
+private data class IncidentReportVisit(
+    val assignment: RiderMission,
+    val reasons: List<RiderProblemReason>,
+) {
+    fun matches(mission: RiderMission): Boolean =
+        assignment.id == mission.id && assignment.courierId == mission.courierId &&
+            assignment.acceptedAt == mission.acceptedAt && assignment.pickupAt == mission.pickupAt &&
+            assignment.status == mission.status && assignment.destinationType == mission.destinationType &&
+            assignment.relayPointId == mission.relayPointId && assignment.currentStop == mission.currentStop
+}
+
 private data class TrackedProblem(
     val missionId: String,
     val courierId: String?,
     val reference: String,
     val idempotencyKey: String? = null,
-    val unconfirmedDraft: RiderProblemDraft? = null,
-)
+    val unconfirmedReport: RiderProblemReport? = null,
+) {
+    val unconfirmedDraft: RiderProblemDraft? get() = unconfirmedReport?.draft
+}
 
 private fun missionActionText(error: Throwable): RiderText {
     if (error is RiderActionNeedsRetryException) return RiderText.MissionActionRetryAfterRenewal
@@ -2066,6 +2145,8 @@ private fun missionActionText(error: Throwable): RiderText {
         "courier_vehicle_unknown" -> RiderText.WorkVehicleUnsupported
         "courier_fleet_mismatch" -> RiderText.OfferFleetMismatch
         "offer_expired" -> RiderText.OfferExpired
+        "invalid_incident_photo" -> RiderText.IncidentPhotoRejected
+        "invalid_problem_reason" -> RiderText.IncidentDetailsRequired
         "offer_unavailable" -> RiderText.OfferUnavailable
         "courier_capacity_exhausted" -> RiderText.WorkAtCapacity
         "merchant_pickup_not_ready" -> RiderText.MerchantPickupNotReady
