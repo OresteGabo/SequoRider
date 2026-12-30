@@ -94,12 +94,14 @@ import dev.orestegabo.sequorider.core.network.SequoApiException
 import dev.orestegabo.sequorider.core.network.RiderActionNeedsRetryException
 import dev.orestegabo.sequorider.core.network.defaultNetworkJson
 import dev.orestegabo.sequorider.model.PayoutSummary
+import dev.orestegabo.sequorider.feature.auth.ReturningRider
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantDraft
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantProgress
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantReplyProblem
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantScreen
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantStage
 import dev.orestegabo.sequorider.feature.auth.RiderAuthScreen
+import dev.orestegabo.sequorider.feature.auth.rememberRiderSignInHint
 import dev.orestegabo.sequorider.feature.settings.AccountSettingsScreen
 import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
 import dev.orestegabo.sequorider.feature.settings.rememberRiderLanguagePreferences
@@ -195,6 +197,8 @@ fun SequoRiderShell(
     val deviceId = rememberAuthDeviceId()
     val sessionStore = rememberAuthSessionStore()
     val secureTokenStorage = rememberSecureTokenStorage()
+    val signInHint = rememberRiderSignInHint()
+    var returningRider by remember(signInHint) { mutableStateOf<ReturningRider?>(null) }
     val authRepository = remember(deviceId, sessionStore, secureTokenStorage) {
         AuthRepository(
             authApiClient = AuthApiClient(deviceIdProvider = { deviceId }),
@@ -524,12 +528,22 @@ fun SequoRiderShell(
         }
     }
 
+    suspend fun recordGoogleSignIn(email: String?) {
+        returningRider = signInHint.rememberGoogle(email)
+    }
+
     suspend fun restoreRiderWorkspace() {
         authError = null
         try {
             riderRequest {
                 val savedUser = authRepository.restoreSavedSession()
-                if (savedUser != null) openRiderWorkspace(savedUser)
+                if (savedUser != null) {
+                    openRiderWorkspace(savedUser)
+                    // Users upgrading with a verified Google session can see the hint when they return.
+                    if (returningRider == null && savedUser.provider.equals("GOOGLE", ignoreCase = true)) {
+                        recordGoogleSignIn(savedUser.email)
+                    }
+                }
                 canRetrySavedSession = false
             }.onFailure { error ->
                 canRetrySavedSession = (error as? AuthApiException)?.statusCode !in setOf(401, 403, 404)
@@ -540,7 +554,10 @@ fun SequoRiderShell(
         }
     }
 
-    LaunchedEffect(authRepository) { restoreRiderWorkspace() }
+    LaunchedEffect(authRepository, signInHint) {
+        returningRider = signInHint.read()
+        restoreRiderWorkspace()
+    }
 
     LaunchedEffect(authRepository, workspaceScope) {
         authRepository.sessionEnd.collect { end ->
@@ -1291,6 +1308,8 @@ fun SequoRiderShell(
                 RiderAuthScreen(
                     isLoading = authLoading,
                     errorMessage = authError?.let { appText(it, language) },
+                    isReturningRider = returningRider != null,
+                    lastSignInEmailHint = returningRider?.maskedGoogleEmail,
                     onLanguageChange = ::changeLanguage,
                     onOpenOfflinePilot = { offlinePilotOpen = true },
                     onRetrySavedSession = if (canRetrySavedSession) {
@@ -1311,14 +1330,17 @@ fun SequoRiderShell(
                                     .getOrElse { GoogleSignInResult.Failure(GoogleSignInFailureReason.Failed) }
                                 when (result) {
                                     is GoogleSignInResult.Success -> {
-                                        riderRequest { openRiderWorkspace(authRepository.loginWithGoogle(result.idToken)) }
-                                            .onFailure { error ->
-                                                authError = userFacingAuthError(error)
-                                                val reason = (error as? AuthApiException)?.userMessage
-                                                if (reason == AuthUserMessage.RiderRoleRequired || reason == AuthUserMessage.RiderAccountUnavailable) {
-                                                    riderRequest { onGoogleSignOut() }
-                                                }
+                                        riderRequest {
+                                            val user = authRepository.loginWithGoogle(result.idToken)
+                                            openRiderWorkspace(user)
+                                            recordGoogleSignIn(user.email)
+                                        }.onFailure { error ->
+                                            authError = userFacingAuthError(error)
+                                            val reason = (error as? AuthApiException)?.userMessage
+                                            if (reason == AuthUserMessage.RiderRoleRequired || reason == AuthUserMessage.RiderAccountUnavailable) {
+                                                riderRequest { onGoogleSignOut() }
                                             }
+                                        }
                                     }
                                     GoogleSignInResult.Cancelled -> Unit
                                     is GoogleSignInResult.Failure -> authError = userFacingGoogleError(result.reason)

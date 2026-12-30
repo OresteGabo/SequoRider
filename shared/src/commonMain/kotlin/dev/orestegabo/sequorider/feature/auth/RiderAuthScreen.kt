@@ -1,7 +1,6 @@
 package dev.orestegabo.sequorider.feature.auth
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,13 +33,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -56,15 +53,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
 import dev.orestegabo.sequo.design.sequoBrandSymbolPainter
 import dev.orestegabo.sequorider.core.auth.DevelopmentRiderAccount
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
+import dev.orestegabo.sequorider.ui.components.RiderLanguageFlag
 import org.jetbrains.compose.resources.painterResource
 import sequorider.shared.generated.resources.Res
 import sequorider.shared.generated.resources.rider_auth_apple_icon
@@ -88,9 +86,38 @@ fun RiderAuthScreen(
     onRetrySavedSession: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     onOpenOfflinePilot: (() -> Unit)? = null,
+    lastSignInEmailHint: String? = null,
+    isReturningRider: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val language = LocalAppLanguage.current
+
+    val authFeedback: @Composable () -> Unit = {
+        RiderAuthFeedback(errorMessage, onRetrySavedSession, isLoading)
+    }
+    val alternateSignIn: @Composable () -> Unit = {
+        RiderAuthAlternatives(
+            language, isLoading, testAccountsAvailable, onTestAccountLogin, onLocalDemo,
+            onOpenOfflinePilot, fixtureAccounts, onFixtureLogin,
+        )
+    }
+    var introOpened by rememberSaveable(isReturningRider) { mutableStateOf(false) }
+    if (isReturningRider && !introOpened) {
+        RiderReturningAuthScreen(
+            lastSignInEmailHint = lastSignInEmailHint,
+            language = language,
+            isLoading = isLoading,
+            showGoogleProgress = isLoading && onRetrySavedSession == null,
+            onLanguageChange = onLanguageChange,
+            onGoogleLogin = onGoogleLogin,
+            onOpenIntro = { introOpened = true },
+            authFeedback = authFeedback,
+            alternateSignIn = alternateSignIn,
+            legalLinks = { RiderAuthLegalLinks(language, Modifier.fillMaxWidth()) },
+            modifier = modifier,
+        )
+        return
+    }
 
     Box(
         modifier = modifier.fillMaxSize().background(
@@ -150,81 +177,102 @@ fun RiderAuthScreen(
                 ) {
                     RiderAuthIntro()
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        errorMessage?.let { message ->
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                                color = colors.errorContainer,
-                                contentColor = colors.onErrorContainer,
-                            ) {
-                                Text(
-                                    text = message,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                        }
-                        onRetrySavedSession?.let { retry ->
-                            SequoActionButton(onClick = retry, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
-                                Text(appText(if (isLoading) RiderText.SigningIn else RiderText.RetrySavedSession))
-                            }
-                        }
+                        authFeedback()
                         RiderGoogleButton(
                             enabled = !isLoading,
                             showProgress = isLoading && onRetrySavedSession == null,
                             onClick = onGoogleLogin,
                         )
                         RiderAppleComingSoonButton()
-                        TestAccountLoginEntry(
-                            available = testAccountsAvailable,
-                            onSignIn = onTestAccountLogin,
-                            french = language == AppLanguage.French,
-                            interactionEnabled = !isLoading,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (onLocalDemo != null) {
-                            TextButton(onClick = onLocalDemo, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
-                                Icon(
-                                    painter = painterResource(Res.drawable.rider_auth_package),
-                                    contentDescription = null,
-                                    modifier = Modifier.padding(end = 8.dp).size(24.dp),
-                                )
-                                Text(appText(RiderText.ContinueLocalDemo))
-                            }
-                        }
-                        if (onOpenOfflinePilot != null) {
-                            TextButton(onClick = onOpenOfflinePilot, modifier = Modifier.fillMaxWidth()) {
-                                Text(appText(RiderText.OfflineRoutePilot))
-                            }
-                        }
-                        if (fixtureAccounts.isNotEmpty()) {
-                            Text(
-                                text = appText(RiderText.LocalFixtureAccounts),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            Text(
-                                text = appText(RiderText.LocalFixtureDetail),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            fixtureAccounts.forEach { account ->
-                                SequoOutlineButton(
-                                    onClick = { onFixtureLogin(account.key) },
-                                    enabled = !isLoading,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text(account.label) }
-                            }
-                        }
+                        alternateSignIn()
                     }
                 }
 
                 RiderAuthLegalLinks(language, Modifier.fillMaxWidth().padding(top = 12.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun RiderAuthFeedback(errorMessage: String?, onRetrySavedSession: (() -> Unit)?, isLoading: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    errorMessage?.let { message ->
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            color = colors.errorContainer,
+            contentColor = colors.onErrorContainer,
+        ) {
+            Text(
+                text = message,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+    onRetrySavedSession?.let { retry ->
+        RiderActionButton(onClick = retry, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
+            Text(appText(if (isLoading) RiderText.SigningIn else RiderText.RetrySavedSession))
+        }
+    }
+}
+
+@Composable
+private fun RiderAuthAlternatives(
+    language: AppLanguage,
+    isLoading: Boolean,
+    testAccountsAvailable: suspend () -> Boolean,
+    onTestAccountLogin: suspend (String, String) -> Unit,
+    onLocalDemo: (() -> Unit)?,
+    onOpenOfflinePilot: (() -> Unit)?,
+    fixtureAccounts: List<DevelopmentRiderAccount>,
+    onFixtureLogin: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    TestAccountLoginEntry(
+        available = testAccountsAvailable,
+        onSignIn = onTestAccountLogin,
+        french = language == AppLanguage.French,
+        interactionEnabled = !isLoading,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    if (onLocalDemo != null) {
+        TextButton(onClick = onLocalDemo, enabled = !isLoading, modifier = Modifier.fillMaxWidth()) {
+            Icon(
+                painter = painterResource(Res.drawable.rider_auth_package),
+                contentDescription = null,
+                modifier = Modifier.padding(end = 8.dp).size(24.dp),
+            )
+            Text(appText(RiderText.ContinueLocalDemo))
+        }
+    }
+    if (onOpenOfflinePilot != null) {
+        TextButton(onClick = onOpenOfflinePilot, modifier = Modifier.fillMaxWidth()) {
+            Text(appText(RiderText.OfflineRoutePilot))
+        }
+    }
+    if (fixtureAccounts.isNotEmpty()) {
+        Text(
+            text = appText(RiderText.LocalFixtureAccounts),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = appText(RiderText.LocalFixtureDetail),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        fixtureAccounts.forEach { account ->
+            RiderOutlineButton(
+                onClick = { onFixtureLogin(account.key) },
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(account.label) }
         }
     }
 }
@@ -319,34 +367,6 @@ internal fun RiderLanguageSwitch(language: AppLanguage, onLanguageChange: (AppLa
     }
 }
 
-@Composable
-private fun RiderLanguageFlag(english: Boolean, alpha: Float) {
-    Canvas(Modifier.size(width = 22.dp, height = 16.dp).clip(RoundedCornerShape(8.dp))) {
-        if (english) {
-            val white = Color.White.copy(alpha = alpha)
-            val red = Color(0xFFC8102E).copy(alpha = alpha)
-            val topRight = Offset(size.width, 0f)
-            val bottomLeft = Offset(0f, size.height)
-            val bottomRight = Offset(size.width, size.height)
-            drawRect(Color(0xFF163B7A).copy(alpha = alpha))
-            drawLine(white, Offset.Zero, bottomRight, strokeWidth = 5.dp.toPx())
-            drawLine(white, topRight, bottomLeft, strokeWidth = 5.dp.toPx())
-            drawLine(red, Offset.Zero, bottomRight, strokeWidth = 2.dp.toPx())
-            drawLine(red, topRight, bottomLeft, strokeWidth = 2.dp.toPx())
-            val whiteWidth = 5.dp.toPx()
-            val redWidth = 2.8.dp.toPx()
-            drawRect(white, Offset(center.x - whiteWidth / 2f, 0f), Size(whiteWidth, size.height))
-            drawRect(white, Offset(0f, center.y - whiteWidth / 2f), Size(size.width, whiteWidth))
-            drawRect(red, Offset(center.x - redWidth / 2f, 0f), Size(redWidth, size.height))
-            drawRect(red, Offset(0f, center.y - redWidth / 2f), Size(size.width, redWidth))
-        } else {
-            val stripe = Size(size.width / 3f, size.height)
-            drawRect(Color(0xFF1B3F8B).copy(alpha = alpha), size = stripe)
-            drawRect(Color.White.copy(alpha = alpha), Offset(stripe.width, 0f), stripe)
-            drawRect(Color(0xFFE23D3D).copy(alpha = alpha), Offset(stripe.width * 2f, 0f), stripe)
-        }
-    }
-}
 
 @Composable
 private fun RiderGoogleButton(enabled: Boolean, showProgress: Boolean, onClick: () -> Unit) {
