@@ -93,6 +93,7 @@ fun PayoutScreen(
     availabilityWriteFailed: Boolean = false,
     now: Instant = Clock.System.now(),
     readFailed: Boolean = false,
+    onOpenWithdrawal: (() -> Unit)? = null,
 ) {
     var period by remember { mutableStateOf(RiderEarningsPeriod.Today) }
     var sheet by remember { mutableStateOf<EarningsSheet?>(null) }
@@ -185,7 +186,14 @@ fun PayoutScreen(
                         }
                     }
                     if (amountsVisible || (actual.reviewRequiredCfa ?: 0) > 0 || (actual.unverifiedTransferCfa ?: 0) > 0) {
-                        item { EarningsBalance(actual, amountsVisible) { sheet = EarningsSheet.Balance } }
+                        item {
+                            EarningsBalance(
+                                summary = actual,
+                                amountsVisible = amountsVisible,
+                                onDetails = { sheet = EarningsSheet.Balance },
+                                onWithdrawal = onOpenWithdrawal.takeIf { actual.payable && !isDemo },
+                            )
+                        }
                     }
                     if (amountsVisible || records.isNotEmpty()) {
                         item {
@@ -344,7 +352,12 @@ private fun EarningsChange(delta: Long) {
 }
 
 @Composable
-private fun EarningsBalance(summary: PayoutSummary, amountsVisible: Boolean, onDetails: () -> Unit) {
+private fun EarningsBalance(
+    summary: PayoutSummary,
+    amountsVisible: Boolean,
+    onDetails: () -> Unit,
+    onWithdrawal: (() -> Unit)?,
+) {
     val colors = MaterialTheme.colorScheme
     SequoPanel {
         Column(Modifier.fillMaxWidth().padding(SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -360,15 +373,16 @@ private fun EarningsBalance(summary: PayoutSummary, amountsVisible: Boolean, onD
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
-            SequoActionButton(onClick = onDetails, modifier = Modifier.fillMaxWidth()) {
+            val detailsLabel = earningsText("Balance details", "Détail du solde")
+            val primaryLabel = if (onWithdrawal == null) detailsLabel
+            else earningsText("Mobile Money withdrawals", "Retraits Mobile Money")
+            SequoActionButton(onClick = onWithdrawal ?: onDetails, modifier = Modifier.fillMaxWidth()) {
                 Icon(RiderSection.Payout.navigationIcon(), contentDescription = null, modifier = Modifier.padding(end = 7.dp).size(19.dp))
-                Text(earningsText("Balance details", "Détail du solde"), textAlign = TextAlign.Center)
+                Text(primaryLabel, textAlign = TextAlign.Center)
             }
-            Text(
-                earningsText("Withdrawals are currently unavailable in the app.", "Les retraits sont actuellement indisponibles dans l’application."),
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (onWithdrawal != null) {
+                TextButton(onClick = onDetails, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(detailsLabel) }
+            }
         }
     }
 }
@@ -536,10 +550,10 @@ private fun RiderEarningsPeriod.label(): String = when (this) {
 }
 
 @Composable
-private fun earningsText(english: String, french: String): String =
+internal fun earningsText(english: String, french: String): String =
     if (LocalAppLanguage.current == AppLanguage.French) french else english
 
-private fun Long.earningsCfa(signed: Boolean = false): String {
+internal fun Long.earningsCfa(signed: Boolean = false): String {
     val digits = toString().removePrefix("-").reversed().chunked(3).joinToString(" ").reversed()
     val sign = when {
         this < 0 -> "−"

@@ -141,6 +141,7 @@ import dev.orestegabo.sequorider.ui.navigation.RiderBackHandler
 import dev.orestegabo.sequorider.ui.navigation.riderBackDestination
 import dev.orestegabo.sequorider.ui.navigation.pilot.RiderOfflinePilotScreen
 import dev.orestegabo.sequorider.ui.payout.PayoutScreen
+import dev.orestegabo.sequorider.ui.payout.RiderWithdrawalScreen
 import dev.orestegabo.sequorider.ui.route.ActiveRouteScreen
 import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofScreen
 import dev.orestegabo.sequorider.ui.route.RiderMissionStep
@@ -286,6 +287,7 @@ fun SequoRiderShell(
     var payoutOffline by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var payoutAccessDenied by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var payoutRefresh by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(0) }
+    var withdrawalOpen by remember(payoutRepository) { mutableStateOf(false) }
     var notifications by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(if (useLocalDemo) DemoRiderData.notifications else emptyList<RiderNotification>()) }
     var notificationPreference by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(RiderNotificationPreference()) }
     var notificationRefreshJob by remember(notificationsRepository) { mutableStateOf<Job?>(null) }
@@ -891,9 +893,10 @@ fun SequoRiderShell(
     val viewingHome = currentSection == RiderSection.Home
     val viewingCourses = currentSection == RiderSection.Missions && selectedOffer == null
     val viewingPayout = currentSection == RiderSection.Payout
+    val viewingWithdrawal = viewingPayout && withdrawalOpen && !useLocalDemo
     val viewingProfile = currentSection == RiderSection.Account
     val viewingHistory = currentSection == RiderSection.History || (viewingCourses && coursesTab == CoursesTab.Completed)
-    val viewingEarnings = courierWorkspace && (viewingHome || viewingHistory || viewingPayout)
+    val viewingEarnings = courierWorkspace && (viewingHome || viewingHistory || (viewingPayout && !viewingWithdrawal))
     var activityNow by remember { mutableStateOf(Clock.System.now()) }
     LaunchedEffect(lifecycle, viewingEarnings, signedInUser?.id) {
         if (!viewingEarnings) return@LaunchedEffect
@@ -1277,6 +1280,7 @@ fun SequoRiderShell(
             selectedOffer = null
             openInboxRequest = 0
             if (section != RiderSection.ActiveRoute) deliveryProof = null
+            if (section != RiderSection.Payout) withdrawalOpen = false
             currentSection = section
         }
         fun openHistory() {
@@ -1316,6 +1320,40 @@ fun SequoRiderShell(
                 coursesTab = CoursesTab.InProgress
                 openSection(RiderSection.Missions)
             }
+        }
+
+        if (viewingWithdrawal) {
+            var retry by remember(payoutRepository) { mutableStateOf(0) }
+            var result by remember(payoutRepository, retry, payoutNetworkUnavailable) { mutableStateOf<Result<PayoutSummary>?>(null) }
+            var supportOpen by remember(payoutRepository) { mutableStateOf(false) }
+            LaunchedEffect(lifecycle, payoutRepository, retry, payoutNetworkUnavailable) {
+                if (!payoutNetworkUnavailable) {
+                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                        result = null
+                        result = riderRequest { payoutRepository.summary() }
+                    }
+                }
+            }
+            val error = result?.exceptionOrNull()
+            val readError = when {
+                payoutNetworkUnavailable -> RiderText.PayoutNoConnection
+                error?.let(::riderAccessDenied) == true -> RiderText.PayoutAccessDenied
+                error != null -> RiderText.PayoutOffline
+                else -> null
+            }
+            val closeWithdrawal = { withdrawalOpen = false }
+            RiderBackHandler(enabled = !supportOpen, onBack = closeWithdrawal)
+            RiderWithdrawalScreen(
+                summary = result?.getOrNull(),
+                isLoading = result == null && !payoutNetworkUnavailable,
+                readError = readError,
+                onBack = closeWithdrawal,
+                onRetry = { retry++ },
+                onSupport = { supportOpen = true },
+                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+            if (supportOpen) RiderSupportDialog(onClose = { supportOpen = false })
+            return@CompositionLocalProvider
         }
 
         val proofVisit = deliveryProof?.takeIf {
@@ -1752,6 +1790,7 @@ fun SequoRiderShell(
                             isDemo = useLocalDemo,
                             isOffline = payoutNetworkUnavailable,
                             readFailed = payoutOffline,
+                            onOpenWithdrawal = { withdrawalOpen = true },
                             onRefresh = ::refreshEarningsAndTrips,
                             onRetry = ::refreshEarningsAndTrips,
                             modifier = Modifier.fillMaxSize(),
