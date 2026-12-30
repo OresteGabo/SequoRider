@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,10 +45,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.orestegabo.sequo.design.SequoActionButton
+import dev.orestegabo.sequorider.ui.components.RiderActionButton
 import dev.orestegabo.sequo.design.SequoDesign
-import dev.orestegabo.sequo.design.SequoOutlineButton
-import dev.orestegabo.sequo.design.SequoPanel
+import dev.orestegabo.sequorider.ui.components.RiderOutlineButton
+import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
 import dev.orestegabo.sequorider.feature.settings.RiderText
@@ -78,6 +79,8 @@ internal fun IncidentReportScreen(
     onRetryRead: (() -> Unit)?,
     onSubmit: (RiderProblemDraft) -> Unit,
     modifier: Modifier = Modifier,
+    canQueue: Boolean = false,
+    offlineRoute: RiderOfflineRouteUi? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val operations = rememberRiderRouteExternalActions()
@@ -90,12 +93,23 @@ internal fun IncidentReportScreen(
     var capturing by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
     var supportOpen by remember { mutableStateOf(false) }
-    val canEdit = !submitting && retryDraft == null
+    val pendingAction = offlineRoute?.hasPendingAction == true
+    val canQueueIncident = canQueue && offlineRoute?.canQueueIncident == true
+    val showCachedRoute = offlineRoute != null && (canQueue || problem == RiderText.OfflineMissions)
+    val canEdit = (canSend || canQueueIncident) && !submitting && retryDraft == null && !pendingAction
+    LaunchedEffect(pendingAction) {
+        if (pendingAction) {
+            reason = null
+            note = ""
+            photo = null
+            confirmDiscard = false
+        }
+    }
     val allowBack = !submitting && !capturing
     val supportPhone = mission.operationsSupportPhone
     val back: () -> Unit = {
         if (allowBack) {
-            if (retryDraft == null && (reason != null || note.isNotEmpty() || photo != null)) confirmDiscard = true
+            if (!pendingAction && retryDraft == null && (reason != null || note.isNotEmpty() || photo != null)) confirmDiscard = true
             else onBack()
         }
     }
@@ -130,7 +144,7 @@ internal fun IncidentReportScreen(
                             )
                             Text(subtitle, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                         }
-                        IconButton(onClick = contactSupport, enabled = !submitting && !capturing) {
+                        IconButton(onClick = contactSupport, enabled = !capturing) {
                             Icon(RiderSettingsIcons.Support, appText(RiderText.IncidentContactSupport))
                         }
                     }
@@ -142,53 +156,64 @@ internal fun IncidentReportScreen(
                     .padding(horizontal = SequoDesign.ScreenGutter, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    appText(RiderText.IncidentReasonPrompt).uppercase(),
-                    Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    reasons.forEach { option ->
-                        IncidentReasonRow(option, reason == option, canEdit && !capturing) { reason = option }
+                if (showCachedRoute && offlineRoute != null) OfflineRiderRouteNotice(offlineRoute)
+                if (pendingAction && offlineRoute != null) {
+                    OfflineRiderActionNotice(offlineRoute, busy = submitting || capturing)
+                } else {
+                    Text(
+                        appText(RiderText.IncidentReasonPrompt).uppercase(),
+                        Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        reasons.forEach { option ->
+                            IncidentReasonRow(option, reason == option, canEdit && !capturing) { reason = option }
+                        }
                     }
-                }
-                SequoPanel {
-                    Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = note,
-                            onValueChange = { note = it.filterNot { character -> character == '\u0000' }.take(IncidentNoteLimit) },
-                            modifier = Modifier.fillMaxWidth(),
-                            readOnly = !canEdit,
-                            label = { Text(appText(RiderText.IncidentDetailsRequired)) },
-                            placeholder = { Text(appText(RiderText.IncidentDetailsHint)) },
-                            minLines = 2,
-                            maxLines = 4,
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        RiderIncidentPhotoField(
-                            photo = photo,
-                            onPhotoChange = { photo = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = canEdit,
-                            onCaptureInProgress = { capturing = it },
-                        )
+                    RiderCard {
+                        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = note,
+                                onValueChange = { note = it.filterNot { character -> character == '\u0000' }.take(IncidentNoteLimit) },
+                                modifier = Modifier.fillMaxWidth(),
+                                readOnly = !canEdit,
+                                label = { Text(appText(RiderText.IncidentDetailsRequired)) },
+                                placeholder = { Text(appText(RiderText.IncidentDetailsHint)) },
+                                minLines = 2,
+                                maxLines = 4,
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            RiderIncidentPhotoField(
+                                photo = photo,
+                                onPhotoChange = { photo = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = canEdit,
+                                onCaptureInProgress = { capturing = it },
+                            )
+                        }
                     }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.surfaceContainerHigh,
-                    contentColor = colors.onSurfaceVariant,
-                ) {
-                    Row(
-                        Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surfaceContainerHigh,
+                        contentColor = colors.onSurfaceVariant,
                     ) {
-                        Icon(RiderSettingsIcons.Support, null, Modifier.size(19.dp))
-                        Text(appText(RiderText.IncidentReviewGuidance), style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(RiderSettingsIcons.Support, null, Modifier.size(19.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(appText(if (canQueueIncident) RiderText.OfflineIncidentGuide else RiderText.IncidentReviewGuidance),
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (canQueueIncident) {
+                                    Text(appText(RiderText.OfflineEvidenceSessionOnly), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -198,7 +223,7 @@ internal fun IncidentReportScreen(
                     Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    if (problem != null && !submitting) {
+                    if (problem != null && !submitting && !(showCachedRoute && problem == RiderText.OfflineMissions)) {
                         Text(
                             appText(problem), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodySmall, color = colors.error,
@@ -207,26 +232,27 @@ internal fun IncidentReportScreen(
                             TextButton(onClick = onRetryRead, enabled = !capturing) { Text(appText(RiderText.Refresh)) }
                         }
                     }
-                    SequoActionButton(
+                    if (!pendingAction) RiderActionButton(
                         onClick = {
                             val selected = reason
                             val details = note.trim()
-                            if (selected != null && details.isNotBlank()) {
+                            if ((canSend || canQueueIncident) && selected != null && details.isNotBlank()) {
                                 onSubmit(retryDraft ?: RiderProblemDraft(selected, details, photo?.let { RiderIncidentPhoto(it.bytes) }))
                             }
                         },
-                        enabled = canSend && !submitting && !capturing && reason != null && note.isNotBlank(),
+                        enabled = (canSend || canQueueIncident) && !submitting && !capturing && reason != null && note.isNotBlank(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(appText(when {
                             submitting -> RiderText.IncidentSending
+                            canQueueIncident -> RiderText.OfflineIncidentSave
                             retryDraft != null -> RiderText.IncidentRetry
                             else -> RiderText.IncidentSubmit
                         }))
                     }
-                    SequoOutlineButton(
+                    RiderOutlineButton(
                         onClick = contactSupport,
-                        enabled = !submitting && !capturing,
+                        enabled = !capturing,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(appText(if (supportPhone == null) RiderText.IncidentContactSupport else RiderText.IncidentCallSupport))

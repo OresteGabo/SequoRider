@@ -55,6 +55,7 @@ import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.ui.components.RiderKeyValueRow
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
+import dev.orestegabo.sequorider.ui.navigation.withLargerGuidanceText
 
 @Composable
 internal fun PickupParcelDetails(
@@ -107,7 +108,11 @@ private fun PickupParcelFact(label: String, value: String, modifier: Modifier = 
 }
 
 @Composable
-internal fun PickupGuidance(instructions: RiderText, operatorPickup: Boolean = false) {
+internal fun PickupGuidance(
+    instructions: RiderText,
+    operatorPickup: Boolean = false,
+    largerGuidanceText: Boolean = false,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -130,7 +135,7 @@ internal fun PickupGuidance(instructions: RiderText, operatorPickup: Boolean = f
                     drawLine(ink, Offset(center.x, size.height * 0.47f), Offset(center.x, size.height * 0.72f), stroke, StrokeCap.Round)
                 }
             }
-            Text(appText(instructions), style = MaterialTheme.typography.bodyMedium)
+            Text(appText(instructions), style = MaterialTheme.typography.bodyMedium.withLargerGuidanceText(largerGuidanceText))
         }
     }
 }

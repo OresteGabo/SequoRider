@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
+import dev.orestegabo.sequorider.ui.components.RiderControlShape
+import dev.orestegabo.sequorider.ui.components.RiderPanelShape
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
@@ -87,26 +90,41 @@ internal fun HomeDeliveryProofScreen(
     onDone: () -> Unit = onBack,
     onRefresh: (() -> Unit)? = null,
     retainedDraft: HomeDeliveryProofDraft? = null,
+    offlineRoute: RiderOfflineRouteUi? = null,
+    onQueueOfflineProof: ((pin: String, note: String) -> Unit)? = null,
 ) {
     val assignment = mission?.takeIf {
         !it.courierId.isNullOrBlank() && it.destinationType == MissionDestinationType.CUSTOMER_ADDRESS &&
             it.status == MissionStatus.PICKED_UP_FROM_SELLER && it.incident?.awaitingOperations != true
     }
-    val visibleAssignment = assignment.takeUnless { isOffline || confirmed }
+    val visibleAssignment = assignment.takeUnless { confirmed || (isOffline && offlineRoute == null) }
     val requiresPin = ProofRequirement.DELIVERY_PIN in assignment?.proofRequirements.orEmpty()
+    val pendingAction = !confirmed && offlineRoute?.hasPendingAction == true
+    val canQueueProof = isOffline && !confirmed && !assignment?.pickupAt.isNullOrBlank() && requiresPin &&
+        offlineRoute?.canCaptureHomeProof == true && onQueueOfflineProof != null
     val draft = retainedDraft ?: remember(assignment?.id, assignment?.courierId, assignment?.assignmentAttempt, requiresPin) {
         HomeDeliveryProofDraft()
     }
     var pin by draft.pin
     var note by draft.note
+    LaunchedEffect(pendingAction) {
+        if (pendingAction) {
+            pin = ""
+            note = ""
+        }
+    }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val unconfirmed = actionError == RiderText.DeliveryUnconfirmed
-    val canEdit = visibleAssignment != null && !actionInProgress && !isLoading && !unconfirmed && canSubmit
+    val canEdit = visibleAssignment != null && !actionInProgress && !unconfirmed && !pendingAction &&
+        (if (isOffline) canQueueProof else !isLoading && canSubmit)
     val pinInNote = requiresPin && pin.length == ProofPinLength && note.contains(pin)
     val complete = if (requiresPin) pin.length == ProofPinLength else note.isNotBlank()
     val canConfirm = canEdit && complete && !pinInNote
-    val reportProblem = onProblem.takeIf { visibleAssignment != null && canSubmit && !actionInProgress && !isLoading }?.let { report ->
+    val reportProblem = onProblem.takeIf {
+        visibleAssignment != null && !pendingAction && !actionInProgress &&
+            (if (isOffline) offlineRoute?.canQueueIncident == true else !isLoading && canSubmit)
+    }?.let { report ->
         {
             pin = ""
             focusManager.clearFocus()
@@ -119,10 +137,14 @@ internal fun HomeDeliveryProofScreen(
         val cleanNote = note.trim()
         val validProof = if (requiresPin) enteredPin.length == ProofPinLength && !cleanNote.contains(enteredPin) else cleanNote.isNotEmpty()
         if (canEdit && validProof) {
-            pin = ""
             focusManager.clearFocus()
             keyboard?.hide()
-            onConfirm(enteredPin, cleanNote)
+            if (isOffline) {
+                onQueueOfflineProof?.invoke(enteredPin, cleanNote)
+            } else {
+                pin = ""
+                onConfirm(enteredPin, cleanNote)
+            }
         }
     }
     val colors = MaterialTheme.colorScheme
@@ -134,6 +156,7 @@ internal fun HomeDeliveryProofScreen(
                     confirmed = confirmed,
                     actionInProgress = actionInProgress,
                     canConfirm = canConfirm,
+                    queueOffline = canQueueProof,
                     onConfirm = tryConfirm,
                     onDone = onDone,
                 )
@@ -155,16 +178,21 @@ internal fun HomeDeliveryProofScreen(
                     } else {
                         val issue = if (pinInNote) RiderText.DeliveryProofContainsPin else actionError
                         if (issue != null) DeliveryProofNotice(issue, isError = true)
-                        if (isOffline) DeliveryProofNotice(RiderText.DeliveryProofOffline)
-                        else if (isLoading) DeliveryProofNotice(RiderText.LoadingMissions)
-                        else if (visibleAssignment == null && issue == null && !actionInProgress) {
+                        if (isOffline && offlineRoute != null) OfflineRiderRouteNotice(offlineRoute)
+                        if (pendingAction && offlineRoute != null) OfflineRiderActionNotice(offlineRoute, busy = actionInProgress)
+                        if (canQueueProof && !pendingAction) {
+                            DeliveryProofNotice(RiderText.OfflineProofGuide)
+                            Text(appText(RiderText.OfflineEvidenceSessionOnly), style = MaterialTheme.typography.bodySmall)
+                        } else if (isOffline && !pendingAction) DeliveryProofNotice(RiderText.DeliveryProofOffline)
+                        else if (isLoading && !pendingAction) DeliveryProofNotice(RiderText.LoadingMissions)
+                        else if (visibleAssignment == null && issue == null && !actionInProgress && !pendingAction) {
                             DeliveryProofNotice(RiderText.DeliveryProofUnavailable)
                         }
-                        if (onRefresh != null && (visibleAssignment == null || unconfirmed) && !actionInProgress) {
+                        if (onRefresh != null && (visibleAssignment == null || unconfirmed) && !actionInProgress && !pendingAction) {
                             TextButton(onClick = onRefresh, enabled = !isLoading) { Text(appText(RiderText.Refresh)) }
                         }
-                        if (visibleAssignment != null) {
-                            DeliveryProofContext(visibleAssignment)
+                        if (visibleAssignment != null) DeliveryProofContext(visibleAssignment)
+                        if (visibleAssignment != null && !pendingAction && (!isOffline || canQueueProof)) {
                             DeliveryProofInputPanel(
                                 requiresPin = requiresPin,
                                 pin = pin,
@@ -178,9 +206,9 @@ internal fun HomeDeliveryProofScreen(
                             )
                         }
                     }
-                    if (!pinnedFooter) footer()
+                    if (!pinnedFooter && !pendingAction) footer()
                 }
-                if (pinnedFooter) {
+                if (pinnedFooter && !pendingAction) {
                     Surface(color = colors.surface) {
                         Column {
                             HorizontalDivider()
@@ -238,7 +266,7 @@ private fun DeliveryProofContext(mission: RiderMission) {
     if (recipient == null && address == null && area == null && packageText == null) return
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
+        shape = RiderPanelShape,
         color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
@@ -283,7 +311,7 @@ private fun DeliveryProofInputPanel(
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
+        shape = RiderPanelShape,
         color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
@@ -400,7 +428,7 @@ private fun DeliveryProofConfirmed() {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = SequoDesign.CardShape,
+        shape = RiderPanelShape,
         color = colors.primaryContainer,
         contentColor = colors.onPrimaryContainer,
     ) {
@@ -420,6 +448,7 @@ private fun DeliveryProofFooter(
     confirmed: Boolean,
     actionInProgress: Boolean,
     canConfirm: Boolean,
+    queueOffline: Boolean,
     onConfirm: () -> Unit,
     onDone: () -> Unit,
 ) {
@@ -427,7 +456,7 @@ private fun DeliveryProofFooter(
         onClick = if (confirmed) onDone else onConfirm,
         modifier = Modifier.fillMaxWidth().heightIn(min = SequoDesign.ControlHeight),
         enabled = confirmed || canConfirm,
-        shape = SequoDesign.ControlShape,
+        shape = RiderControlShape,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (actionInProgress && !confirmed) CircularProgressIndicator(
@@ -438,6 +467,7 @@ private fun DeliveryProofFooter(
             Text(appText(when {
                 confirmed -> RiderText.BackToMissions
                 actionInProgress -> RiderText.DeliveryProofPending
+                queueOffline -> RiderText.OfflineProofSave
                 else -> RiderText.ConfirmDelivery
             }))
         }

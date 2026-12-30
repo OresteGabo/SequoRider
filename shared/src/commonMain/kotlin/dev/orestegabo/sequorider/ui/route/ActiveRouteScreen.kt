@@ -60,6 +60,7 @@ import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
+import dev.orestegabo.sequorider.model.ProofRequirement
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderProblemDraft
 import dev.orestegabo.sequorider.model.RiderReleasedAssignment
@@ -78,6 +79,7 @@ import dev.orestegabo.sequorider.ui.components.RiderKeyValueRow
 import dev.orestegabo.sequorider.ui.missions.MissionActionButton
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
 import dev.orestegabo.sequorider.ui.navigation.pilot.RiderMissionNavigation
+import dev.orestegabo.sequorider.ui.navigation.withLargerGuidanceText
 import dev.orestegabo.sequorider.feature.settings.missionEtaText
 import dev.orestegabo.sequorider.feature.settings.missionPlaceText
 
@@ -105,27 +107,34 @@ fun ActiveRouteScreen(
     releasedAssignment: RiderReleasedAssignment? = null,
     onBackToMissions: (() -> Unit)? = null,
     cachedRoute: RiderMission? = null,
+    largerGuidanceText: Boolean = false,
+    offlineRoute: RiderOfflineRouteUi? = null,
 ) {
-    val openIncident = mission?.status == MissionStatus.PROBLEM_REPORTED || mission?.incident?.awaitingOperations == true
-    val step = if (openIncident) RiderMissionStep.ReadOnly else riderMissionStep(mission?.status, mission?.destinationType)
-    val actionsDisabled = actionInProgress || isLoading || isOffline || accessDenied
+    val offlineSnapshot = (cachedRoute ?: mission)?.takeIf {
+        isOffline && !accessDenied && offlineRoute != null && !it.courierId.isNullOrBlank() && it.isInProgress()
+    }
+    val currentMission = if (isOffline) offlineSnapshot else mission
+    val openIncident = currentMission?.status == MissionStatus.PROBLEM_REPORTED || currentMission?.incident?.awaitingOperations == true
+    val step = if (openIncident) RiderMissionStep.ReadOnly else riderMissionStep(currentMission?.status, currentMission?.destinationType)
+    val actionsDisabled = actionInProgress || isLoading || isOffline || accessDenied || offlineRoute?.hasPendingAction == true
+    val contactsEnabled = !accessDenied && (offlineSnapshot != null || (!actionInProgress && !isLoading))
     val canRefresh = !isLoading && !actionInProgress
     val loadMessage = when {
         accessDenied -> RiderText.MissionReadDenied
-        isOffline -> RiderText.OfflineMissions
+        isOffline && offlineSnapshot == null -> RiderText.OfflineMissions
         isLoading -> RiderText.LoadingMissions
         else -> null
     }
-    val assignmentAt = mission?.acceptedAt ?: mission?.assignedAt
-    val navigationStop = mission?.navigationStop()?.takeUnless { accessDenied || isOffline }
+    val assignmentAt = currentMission?.acceptedAt ?: currentMission?.assignedAt
+    val navigationStop = currentMission?.navigationStop()?.takeUnless { accessDenied }
     val navigationScope = navigationStop?.directionsTarget()?.pin?.let { pin ->
-        RouteNavigationScope(mission.id, mission.courierId, assignmentAt, mission.status, mission.destinationType, pin)
+        RouteNavigationScope(currentMission.id, currentMission.courierId, assignmentAt, currentMission.status, currentMission.destinationType, pin)
     }
     val location = rememberRiderPilotLocation()
     var gpsScope by remember { mutableStateOf<RouteNavigationScope?>(null) }
     // Permission prompts and foreground refreshes temporarily unmount the map, not the route screen.
-    val preserveGps = gpsScope != null && !accessDenied && !isOffline &&
-        (gpsScope == navigationScope || (isLoading && navigationScope == null))
+    val preserveGps = gpsScope != null && !accessDenied &&
+        (gpsScope == navigationScope || (!isOffline && isLoading && navigationScope == null))
     LaunchedEffect(gpsScope, preserveGps) {
         if (gpsScope != null && !preserveGps) {
             gpsScope = null
@@ -133,18 +142,18 @@ fun ActiveRouteScreen(
         }
     }
 
-    var custodyNote by remember(mission?.id, assignmentAt, step) { mutableStateOf("") }
-    val expectedCount = mission?.expectedMerchantPickupCount()
-    var receivedCountText by remember(mission?.id, mission?.acceptedAt, expectedCount) { mutableStateOf("") }
-    var relayProof by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
-    var lockerSlot by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
-    var problemDialogOpen by remember(mission?.id) { mutableStateOf(false) }
-    var cancelDialogOpen by remember(mission?.id, mission?.assignmentAttempt) { mutableStateOf(false) }
-    var cancelReason by remember(mission?.id, mission?.assignmentAttempt) { mutableStateOf("") }
-    var cancelReasonTouched by remember(mission?.id, mission?.assignmentAttempt) { mutableStateOf(false) }
-    var detailsOpen by remember(mission?.id, step) { mutableStateOf(false) }
+    var custodyNote by remember(currentMission?.id, assignmentAt, step) { mutableStateOf("") }
+    val expectedCount = currentMission?.expectedMerchantPickupCount()
+    var receivedCountText by remember(currentMission?.id, currentMission?.acceptedAt, expectedCount) { mutableStateOf("") }
+    var relayProof by remember(currentMission?.id, currentMission?.status, currentMission?.relayPointId) { mutableStateOf("") }
+    var lockerSlot by remember(currentMission?.id, currentMission?.status, currentMission?.relayPointId) { mutableStateOf("") }
+    var problemDialogOpen by remember(currentMission?.id) { mutableStateOf(false) }
+    var cancelDialogOpen by remember(currentMission?.id, currentMission?.assignmentAttempt) { mutableStateOf(false) }
+    var cancelReason by remember(currentMission?.id, currentMission?.assignmentAttempt) { mutableStateOf("") }
+    var cancelReasonTouched by remember(currentMission?.id, currentMission?.assignmentAttempt) { mutableStateOf(false) }
+    var detailsOpen by remember(currentMission?.id, step) { mutableStateOf(false) }
 
-    if (mission == null || accessDenied) {
+    if (currentMission == null || accessDenied) {
         LazyColumn(
             modifier = modifier,
             contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
@@ -176,7 +185,7 @@ fun ActiveRouteScreen(
                     RiderEmptyState(
                         icon = RiderSection.ActiveRoute.navigationIcon(),
                         title = appText(loadMessage ?: readMessage ?: RiderText.RouteSelectionRequired),
-                        detail = if (cachedRoute != null && !accessDenied) {
+                        detail = if (cachedRoute != null && !accessDenied && !isOffline) {
                             "${appText(RiderText.LastConfirmedRoute)}\n${cachedRoute.displayReference} · ${missionStatusText(cachedRoute.status)}"
                         } else {
                             (actionErrorText ?: actionStatusText)?.let { appText(it) }
@@ -194,20 +203,30 @@ fun ActiveRouteScreen(
 
     val problemReasons = step.problemReasons()
     val canReportProblem = problemReasons.isNotEmpty()
+    val holdingCachedParcel = offlineSnapshot?.let {
+        it.status == MissionStatus.PICKED_UP_FROM_SELLER && !it.pickupAt.isNullOrBlank() &&
+            it.incident?.awaitingOperations != true
+    } == true
+    val canQueueOfflineAction = holdingCachedParcel && !actionInProgress && !accessDenied &&
+        offlineRoute?.hasPendingAction != true
+    val canOpenCachedProof = canQueueOfflineAction && offlineRoute?.canCaptureHomeProof == true &&
+        ProofRequirement.DELIVERY_PIN in currentMission.proofRequirements
+    val canOpenCachedIncident = canQueueOfflineAction && offlineRoute?.canQueueIncident == true
+    val incidentActionEnabled = !actionsDisabled || canOpenCachedIncident
     val openProblemReport: () -> Unit = {
-        if (step == RiderMissionStep.Pickup) problemDialogOpen = true else onOpenDeliveryIncident(mission)
+        if (step == RiderMissionStep.Pickup) problemDialogOpen = true else onOpenDeliveryIncident(currentMission)
     }
-    val canCancel = step == RiderMissionStep.Pickup && mission.pickupAt == null && mission.assignmentAttempt != null
-    val operatorPickup = step == RiderMissionStep.Pickup && mission.operatorPickupRequired
-    val waitingForOperations = step == RiderMissionStep.SequoReceipt || mission.status == MissionStatus.DEPOSITED_AT_RELAY ||
+    val canCancel = step == RiderMissionStep.Pickup && currentMission.pickupAt == null && currentMission.assignmentAttempt != null
+    val operatorPickup = step == RiderMissionStep.Pickup && currentMission.operatorPickupRequired
+    val waitingForOperations = step == RiderMissionStep.SequoReceipt || currentMission.status == MissionStatus.DEPOSITED_AT_RELAY ||
         openIncident
-    val merchantPickup = step == RiderMissionStep.Pickup && mission.isMerchantPickup()
+    val merchantPickup = step == RiderMissionStep.Pickup && currentMission.isMerchantPickup()
     val pickupOverview = merchantPickup || operatorPickup
     val merchantPickupForm = merchantPickup && !operatorPickup
     val compactPickup = merchantPickupForm && detailsOpen
     val relayDeposit = step == RiderMissionStep.RelayDeposit
     val receivedCount = receivedCountText.toIntOrNull()
-    val hasAssignedRelay = !mission.relayPointId.isNullOrBlank()
+    val hasAssignedRelay = !currentMission.relayPointId.isNullOrBlank()
     val canEnterRelayProof = !actionsDisabled && hasAssignedRelay
     val primaryAction = when {
         waitingForOperations || operatorPickup -> onRefresh?.let {
@@ -221,20 +240,21 @@ fun ActiveRouteScreen(
         step == RiderMissionStep.Pickup -> RouteAction(
             label = if (merchantPickup) RiderText.ConfirmMerchantPickup else RiderText.MarkPickupDone,
             enabled = !actionsDisabled && custodyNote.isNotBlank() && (expectedCount == null || receivedCount == expectedCount),
-            onClick = { onMarkPickupDone(mission, custodyNote, receivedCount.takeIf { expectedCount != null }) },
+            onClick = { onMarkPickupDone(currentMission, custodyNote, receivedCount.takeIf { expectedCount != null }) },
         )
-        step == RiderMissionStep.HomeDelivery -> RouteAction(
-            label = RiderText.RouteArrivedAtDestination,
-            enabled = !actionsDisabled,
-            onClick = { onOpenDeliveryProof(mission) },
-        )
+        step == RiderMissionStep.HomeDelivery && (canOpenCachedProof || (!isOffline && offlineRoute?.hasPendingAction != true)) ->
+            RouteAction(
+                label = if (canOpenCachedProof) RiderText.OfflineProofOpen else RiderText.RouteArrivedAtDestination,
+                enabled = !actionsDisabled || canOpenCachedProof,
+                onClick = { onOpenDeliveryProof(currentMission) },
+            )
         step == RiderMissionStep.RelayDeposit -> RouteAction(
             label = RiderText.ConfirmDeposit,
             enabled = canEnterRelayProof && lockerSlot.isNotBlank() && relayProof.isNotBlank(),
             onClick = {
                 val enteredSlot = lockerSlot
                 lockerSlot = ""
-                onConfirmRelayDeposit(mission, enteredSlot, relayProof)
+                onConfirmRelayDeposit(currentMission, enteredSlot, relayProof)
             },
         )
         else -> null
@@ -248,7 +268,7 @@ fun ActiveRouteScreen(
             onDismiss = { problemDialogOpen = false },
             onSubmit = { draft ->
                 problemDialogOpen = false
-                onReportProblem(mission, draft)
+                onReportProblem(currentMission, draft)
             },
         )
     }
@@ -273,7 +293,7 @@ fun ActiveRouteScreen(
                 cancelReasonTouched = true
                 if (cancelReason.isNotBlank()) {
                     cancelDialogOpen = false
-                    onCancelMission(mission, cancelReason.trim())
+                    onCancelMission(currentMission, cancelReason.trim())
                 }
             },
         )
@@ -282,12 +302,12 @@ fun ActiveRouteScreen(
     val detailsContent: @Composable () -> Unit = {
         if (!openIncident) HorizontalDivider()
         if (compactPickup) {
-            RiderStopActions(mission, step, enabled = !actionsDisabled, outlined = true)
+            RiderStopActions(currentMission, step, enabled = contactsEnabled, outlined = true, offline = isOffline)
             if (onRefresh != null) {
                 TextButton(onClick = onRefresh, enabled = canRefresh) { Text(appText(RiderText.Refresh)) }
             }
         }
-        RouteDetails(mission = mission, step = step)
+        RouteDetails(mission = currentMission, step = step)
     }
 
     val navigation: (@Composable (Dp) -> Unit)? = if (navigationStop != null) {
@@ -310,6 +330,7 @@ fun ActiveRouteScreen(
                     },
                 ),
                 mapHeight = height,
+                largerGuidanceText = largerGuidanceText,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -318,13 +339,26 @@ fun ActiveRouteScreen(
         {
             TextButton(
                 onClick = openProblemReport,
-                enabled = !actionsDisabled,
+                enabled = incidentActionEnabled,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(appText(RiderText.ReportDeliveryProblem)) }
         }
     } else null
 
-    RouteActionLayout(modifier, primaryAction, actionError, navigation, reportDeliveryProblem) {
+    RouteActionLayout(
+        modifier = modifier,
+        action = primaryAction,
+        actionError = actionError,
+        navigation = navigation,
+        connectionNotice = offlineRoute?.takeIf { offlineSnapshot != null }?.let { state ->
+            { OfflineRiderRouteNotice(state, Modifier.padding(horizontal = SequoDesign.ScreenGutter, vertical = 6.dp)) }
+        },
+        afterAction = reportDeliveryProblem,
+        largerGuidanceText = largerGuidanceText,
+    ) {
+        if (offlineRoute?.hasPendingAction == true) item {
+            OfflineRiderActionNotice(offlineRoute, busy = actionInProgress)
+        }
         item {
             val stopContent: @Composable () -> Unit = {
                 Column(
@@ -340,17 +374,17 @@ fun ActiveRouteScreen(
                     }),
                 ) {
                     if (pickupOverview) {
-                        PickupRouteHeader(mission, compactPickup, onRefresh, canRefresh)
+                        PickupRouteHeader(currentMission, compactPickup, onRefresh, canRefresh)
                         if (!compactPickup) {
-                            PickupRouteOverview(mission, enabled = !actionsDisabled)
+                            PickupRouteOverview(currentMission, enabled = contactsEnabled, offline = isOffline)
                         }
                     } else if (relayDeposit) {
-                        RelayRouteHeader(mission.displayReference, onRefresh, canRefresh)
-                        RelayRouteOverview(mission)
-                        RiderStopActions(mission, step, enabled = !actionsDisabled, outlined = true)
+                        RelayRouteHeader(currentMission.displayReference, onRefresh, canRefresh)
+                        RelayRouteOverview(currentMission, largerGuidanceText)
+                        RiderStopActions(currentMission, step, enabled = contactsEnabled, outlined = true, offline = isOffline)
                     } else if (homeDelivery) {
-                        HomeDeliveryOverview(mission)
-                        RiderStopActions(mission, step, enabled = !actionsDisabled)
+                        HomeDeliveryOverview(currentMission, largerGuidanceText)
+                        RiderStopActions(currentMission, step, enabled = contactsEnabled, offline = isOffline)
                         if (onRefresh != null) {
                             TextButton(onClick = onRefresh, enabled = canRefresh) { Text(appText(RiderText.Refresh)) }
                         }
@@ -359,7 +393,7 @@ fun ActiveRouteScreen(
                             val compactRefresh = maxWidth < 250.dp * LocalDensity.current.fontScale
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    mission.displayReference,
+                                    currentMission.displayReference,
                                     modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -375,9 +409,13 @@ fun ActiveRouteScreen(
                                 }
                             }
                         }
-                        if (openIncident) RiderReportedIncidentBanner(mission) else RouteStepOverview(mission, step)
+                        if (openIncident) {
+                            RiderReportedIncidentBanner(currentMission)
+                        } else {
+                            RouteStepOverview(currentMission, step, largerGuidanceText)
+                        }
                         if (step != RiderMissionStep.ReadOnly) {
-                            RiderStopActions(mission, step, enabled = !actionsDisabled)
+                            RiderStopActions(currentMission, step, enabled = contactsEnabled, offline = isOffline)
                         }
                     }
 
@@ -393,36 +431,36 @@ fun ActiveRouteScreen(
                     }
 
                     if (step != RiderMissionStep.ReadOnly && !homeDelivery) HorizontalDivider()
-                    if (relayDeposit || mission.status == MissionStatus.DEPOSITED_AT_RELAY) {
+                    if (relayDeposit || currentMission.status == MissionStatus.DEPOSITED_AT_RELAY) {
                         RiderKeyValueRow(
                             appText(RiderText.PickupPackageReference),
-                            mission.relayParcelReference ?: mission.merchantSubOrderReference?.takeIf(String::isNotBlank)
+                            currentMission.relayParcelReference ?: currentMission.merchantSubOrderReference?.takeIf(String::isNotBlank)
                                 ?: appText(RiderText.NotAvailableYet),
                         )
                     }
-                    if (step == RiderMissionStep.SequoReceipt || mission.status == MissionStatus.HANDED_TO_SEQUO) {
+                    if (step == RiderMissionStep.SequoReceipt || currentMission.status == MissionStatus.HANDED_TO_SEQUO) {
                         RiderKeyValueRow(
                             appText(RiderText.PickupPackageReference),
-                            mission.consolidationReceipt?.packageReference
-                                ?: mission.merchantSubOrderReference?.takeIf(String::isNotBlank)
+                            currentMission.consolidationReceipt?.packageReference
+                                ?: currentMission.merchantSubOrderReference?.takeIf(String::isNotBlank)
                                 ?: appText(RiderText.NotAvailableYet),
                         )
                     }
                     when (step) {
                         RiderMissionStep.Pickup -> {
                             if (pickupOverview) {
-                                val reference = mission.pickupReference?.takeIf(String::isNotBlank) ?: if (!operatorPickup) {
-                                    mission.merchantSubOrderReference?.takeIf(String::isNotBlank) ?: mission.merchantSubOrderId
+                                val reference = currentMission.pickupReference?.takeIf(String::isNotBlank) ?: if (!operatorPickup) {
+                                    currentMission.merchantSubOrderReference?.takeIf(String::isNotBlank) ?: currentMission.merchantSubOrderId
                                 } else null
                                 PickupParcelDetails(
                                     reference ?: appText(RiderText.NotAvailableYet),
-                                    mission.packageCount.takeIf { it > 0 },
+                                    currentMission.packageCount.takeIf { it > 0 },
                                     compact = compactPickup,
                                     operatorPickup = operatorPickup,
                                 )
                             }
                             val instructions = when {
-                                operatorPickup -> when (mission.pickupSource) {
+                                operatorPickup -> when (currentMission.pickupSource) {
                                     "SEQUO_CONSOLIDATION" -> RiderText.SequoPickupInstructions
                                     "RELAY_POINT" -> RiderText.RelayPickupInstructions
                                     else -> RiderText.OperatorPickupInstructions
@@ -430,8 +468,14 @@ fun ActiveRouteScreen(
                                 merchantPickup -> RiderText.MerchantPickupInstructions
                                 else -> RiderText.RoutePickupInstructions
                             }
-                            if (pickupOverview) PickupGuidance(instructions, operatorPickup)
-                            else Text(appText(instructions), style = MaterialTheme.typography.bodyMedium)
+                            if (pickupOverview) {
+                                PickupGuidance(instructions, operatorPickup, largerGuidanceText)
+                            } else {
+                                Text(
+                                    appText(instructions),
+                                    style = MaterialTheme.typography.bodyMedium.withLargerGuidanceText(largerGuidanceText),
+                                )
+                            }
                             if (merchantPickupForm) {
                                 MerchantPickupForm(
                                     expectedCount = expectedCount,
@@ -466,20 +510,22 @@ fun ActiveRouteScreen(
                                 enabled = !actionsDisabled,
                                 relayAssigned = hasAssignedRelay,
                                 onReportProblem = openProblemReport,
+                                reportEnabled = incidentActionEnabled,
+                                largerGuidanceText = largerGuidanceText,
                             )
                         }
                         RiderMissionStep.SequoReceipt -> Text(appText(
-                            if (mission.consolidationReceipt?.awaitingOperationsReceipt == false) RiderText.ConsolidationReceiptCheck
+                            if (currentMission.consolidationReceipt?.awaitingOperationsReceipt == false) RiderText.ConsolidationReceiptCheck
                             else RiderText.ConsolidationReceiptPending,
                         ))
                         RiderMissionStep.ReadOnly -> when {
                             openIncident -> {
-                                (mission.relayParcelReference ?: mission.merchantSubOrderReference?.takeIf(String::isNotBlank))?.let {
+                                (currentMission.relayParcelReference ?: currentMission.merchantSubOrderReference?.takeIf(String::isNotBlank))?.let {
                                     RiderKeyValueRow(appText(RiderText.PickupPackageReference), it)
                                 }
-                                RiderIncidentDetails(mission.incident, mission.displayReference)
+                                RiderIncidentDetails(currentMission.incident, currentMission.displayReference)
                             }
-                            mission.status == MissionStatus.DEPOSITED_AT_RELAY -> Text(appText(RiderText.RouteAtRelayGuidance))
+                            currentMission.status == MissionStatus.DEPOSITED_AT_RELAY -> Text(appText(RiderText.RouteAtRelayGuidance))
                             else -> Unit
                         }
                     }
@@ -492,7 +538,7 @@ fun ActiveRouteScreen(
                         )
                     } else if (!merchantPickupForm) {
                         if (canReportProblem && !relayDeposit && !homeDelivery) {
-                            TextButton(onClick = openProblemReport, enabled = !actionsDisabled) {
+                            TextButton(onClick = openProblemReport, enabled = incidentActionEnabled) {
                                 Text(appText(if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem))
                             }
                         }
@@ -552,12 +598,17 @@ private fun RouteActionLayout(
     action: RouteAction?,
     actionError: RiderText?,
     navigation: (@Composable (Dp) -> Unit)?,
+    connectionNotice: (@Composable () -> Unit)?,
     afterAction: (@Composable () -> Unit)?,
+    largerGuidanceText: Boolean,
     content: LazyListScope.() -> Unit,
 ) {
     BoxWithConstraints(modifier.imePadding()) {
-        val keepActionVisible = action != null && maxHeight >= 180.dp
-        val pinNavigation = navigation != null && maxHeight >= 515.dp
+        val hasFooter = action != null || afterAction != null
+        val keepActionVisible = hasFooter && maxHeight >= 180.dp
+        val minimumPinnedHeight = if (largerGuidanceText) 600.dp else 515.dp
+        val accessiblePinnedHeight = minimumPinnedHeight * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val pinNavigation = navigation != null && maxHeight >= accessiblePinnedHeight
         val mapHeight = if (pinNavigation) (maxHeight * 0.43f).coerceIn(200.dp, 310.dp) else 220.dp
         val footer: @Composable (Modifier) -> Unit = { footerModifier ->
             Column(footerModifier) {
@@ -567,6 +618,7 @@ private fun RouteActionLayout(
         }
 
         Column(Modifier.fillMaxSize()) {
+            connectionNotice?.invoke()
             if (pinNavigation) navigation(mapHeight)
             Surface(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -581,7 +633,7 @@ private fun RouteActionLayout(
                     ) {
                         if (!pinNavigation && navigation != null) item { navigation(mapHeight) }
                         content()
-                        if (!keepActionVisible && action != null) item { footer(Modifier.fillMaxWidth()) }
+                        if (!keepActionVisible && hasFooter) item { footer(Modifier.fillMaxWidth()) }
                     }
                     if (keepActionVisible) {
                         Surface(color = MaterialTheme.colorScheme.surface) {
@@ -640,7 +692,7 @@ private fun RouteFeedback(label: RiderText, isError: Boolean = false) {
 }
 
 @Composable
-private fun RouteStepOverview(mission: RiderMission, step: RiderMissionStep) {
+private fun RouteStepOverview(mission: RiderMission, step: RiderMissionStep, largerGuidanceText: Boolean) {
     val colors = MaterialTheme.colorScheme
     val accent = colors.primary
     val place = mission.currentStepPlace(step)
@@ -657,7 +709,7 @@ private fun RouteStepOverview(mission: RiderMission, step: RiderMissionStep) {
                     Text(
                         step.title?.let { appText(it) } ?: missionStatusText(mission.status),
                         modifier = Modifier.semantics { heading() },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.withLargerGuidanceText(largerGuidanceText),
                         fontWeight = FontWeight.Bold,
                         color = accent,
                     )
@@ -665,7 +717,12 @@ private fun RouteStepOverview(mission: RiderMission, step: RiderMissionStep) {
                         if (place.isEmpty() && step == RiderMissionStep.ReadOnly) {
                             Text(appText(RiderText.RoutePlaceUnavailable), style = MaterialTheme.typography.bodyMedium)
                         } else {
-                            place.forEach { Text(missionPlaceText(it), style = MaterialTheme.typography.bodyMedium) }
+                            place.forEach {
+                                Text(
+                                    missionPlaceText(it),
+                                    style = MaterialTheme.typography.bodyMedium.withLargerGuidanceText(largerGuidanceText),
+                                )
+                            }
                         }
                     }
                 }
@@ -694,7 +751,7 @@ private fun RouteStepOverview(mission: RiderMission, step: RiderMissionStep) {
 }
 
 @Composable
-private fun HomeDeliveryOverview(mission: RiderMission) {
+private fun HomeDeliveryOverview(mission: RiderMission, largerGuidanceText: Boolean) {
     val colors = MaterialTheme.colorScheme
     val place = mission.currentStepPlace(RiderMissionStep.HomeDelivery).orEmpty()
     val address = mission.navigationStop()?.address?.takeIf(String::isNotBlank) ?: place.getOrNull(1)
@@ -720,11 +777,15 @@ private fun HomeDeliveryOverview(mission: RiderMission) {
     Text(
         place.firstOrNull()?.let { missionPlaceText(it) } ?: appText(RiderText.HomeDelivery),
         modifier = Modifier.semantics { heading() },
-        style = MaterialTheme.typography.headlineSmall,
+        style = MaterialTheme.typography.headlineSmall.withLargerGuidanceText(largerGuidanceText),
         fontWeight = FontWeight.Bold,
     )
     address?.takeUnless { it == place.firstOrNull() }?.let {
-        Text(missionPlaceText(it), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Text(
+            missionPlaceText(it),
+            style = MaterialTheme.typography.bodyMedium.withLargerGuidanceText(largerGuidanceText),
+            color = colors.onSurfaceVariant,
+        )
     }
     val packages = when {
         mission.packageCount == 1 -> appText(RiderText.PickupExpectedOne)

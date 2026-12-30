@@ -44,7 +44,13 @@ import kotlinx.coroutines.launch
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun RiderStopActions(mission: RiderMission, step: RiderMissionStep, enabled: Boolean, outlined: Boolean = false) {
+internal fun RiderStopActions(
+    mission: RiderMission,
+    step: RiderMissionStep,
+    enabled: Boolean,
+    outlined: Boolean = false,
+    offline: Boolean = false,
+) {
     val stop = mission.navigationStop()
     val homeDelivery = step == RiderMissionStep.HomeDelivery
     val operatorPickup = step == RiderMissionStep.Pickup && mission.operatorPickupRequired
@@ -110,7 +116,7 @@ internal fun RiderStopActions(mission: RiderMission, step: RiderMissionStep, ena
                         launch({ external.composeMessage(phone) }, RiderText.RouteMessageUnavailable)
                     }
                 }
-                if (directions != null) {
+                if (directions != null && !offline) {
                     StopActionButton(
                         if (homeDelivery) RiderText.RouteNavigateAction else RiderText.RouteOpenMaps,
                         if (homeDelivery) RiderMissionIcons.Directions else if (operatorPickup) RiderMissionIcons.Pin else RiderMissionIcons.Map,
@@ -120,10 +126,10 @@ internal fun RiderStopActions(mission: RiderMission, step: RiderMissionStep, ena
                     ) {
                         launch({ external.openDirections(directions) }, RiderText.RouteMapsUnavailable)
                     }
-                    if (!homeDelivery) {
-                        StopActionButton(copyLabel, RiderMissionIcons.Copy, canLaunch, outlineShape, buttonModifier) {
-                            copyLocation(directions)
-                        }
+                }
+                if (directions != null && !homeDelivery) {
+                    StopActionButton(copyLabel, RiderMissionIcons.Copy, canLaunch, outlineShape, buttonModifier) {
+                        copyLocation(directions)
                     }
                 }
                 if (!homeDelivery && canCall) {

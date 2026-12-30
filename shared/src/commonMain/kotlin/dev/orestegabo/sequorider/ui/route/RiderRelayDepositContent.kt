@@ -43,6 +43,7 @@ import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.feature.settings.missionPlaceText
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
+import dev.orestegabo.sequorider.ui.navigation.withLargerGuidanceText
 import dev.orestegabo.sequorider.ui.missions.missionAccent
 
 @Composable
@@ -88,7 +89,7 @@ internal fun RelayRouteHeader(reference: String, onRefresh: (() -> Unit)?, enabl
 }
 
 @Composable
-internal fun RelayRouteOverview(mission: RiderMission) {
+internal fun RelayRouteOverview(mission: RiderMission, largerGuidanceText: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val stops = mission.currentStepPlace(RiderMissionStep.RelayDeposit).orEmpty().map { missionPlaceText(it) }
     val relayName = mission.dropoffStop.title.trim().takeIf { it.isNotBlank() && it != mission.destinationType.name }
@@ -109,11 +110,15 @@ internal fun RelayRouteOverview(mission: RiderMission) {
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
-            Text(relayName, style = MaterialTheme.typography.titleMedium)
+            Text(relayName, style = MaterialTheme.typography.titleMedium.withLargerGuidanceText(largerGuidanceText))
             if (address != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(RiderMissionIcons.Pin, null, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
-                    Text(address, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    Text(
+                        address,
+                        style = MaterialTheme.typography.bodyMedium.withLargerGuidanceText(largerGuidanceText),
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
             RelayDepositProgress()
@@ -168,9 +173,11 @@ internal fun RelayDepositFields(
     enabled: Boolean,
     relayAssigned: Boolean,
     onReportProblem: () -> Unit,
+    largerGuidanceText: Boolean = false,
+    reportEnabled: Boolean = enabled,
 ) {
     val colors = MaterialTheme.colorScheme
-    PickupGuidance(RiderText.RouteRelayInstructions)
+    PickupGuidance(RiderText.RouteRelayInstructions, largerGuidanceText = largerGuidanceText)
     if (!relayAssigned) {
         Text(appText(RiderText.RelayDepositDestinationChanged), color = colors.onSurfaceVariant)
     }
@@ -190,7 +197,7 @@ internal fun RelayDepositFields(
         placeholder = RiderText.RelayHandoffProofPlaceholder,
         singleLine = false,
     )
-    TextButton(onClick = onReportProblem, enabled = enabled,
+    TextButton(onClick = onReportProblem, enabled = reportEnabled,
         colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(RiderMissionIcons.Warning, contentDescription = null, modifier = Modifier.size(19.dp))

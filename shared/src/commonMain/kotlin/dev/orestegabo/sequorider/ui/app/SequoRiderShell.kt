@@ -61,6 +61,16 @@ import dev.orestegabo.sequorider.core.auth.rememberAuthDeviceId
 import dev.orestegabo.sequorider.core.auth.rememberAuthSessionStore
 import dev.orestegabo.sequorider.core.auth.rememberSecureTokenStorage
 import dev.orestegabo.sequorider.core.missions.DemoMissionRepository
+import dev.orestegabo.sequorider.core.missions.RiderDeliveryOutbox
+import dev.orestegabo.sequorider.core.missions.RiderOfflineAction
+import dev.orestegabo.sequorider.core.missions.RiderOfflineActionKind
+import dev.orestegabo.sequorider.core.missions.RiderOfflineActionPhase
+import dev.orestegabo.sequorider.core.missions.RiderOfflineInput
+import dev.orestegabo.sequorider.core.missions.RiderOfflineSyncResult
+import dev.orestegabo.sequorider.core.missions.matchesRecordedReport
+import dev.orestegabo.sequorider.core.missions.offlineAction
+import dev.orestegabo.sequorider.core.missions.rememberRiderOfflineActionStore
+import dev.orestegabo.sequorider.core.missions.syncOfflineAction
 import dev.orestegabo.sequorider.core.missions.NetworkRiderMissionRepository
 import dev.orestegabo.sequorider.core.missions.RiderMissionApiClient
 import dev.orestegabo.sequorider.core.missions.RiderMissionApiException
@@ -161,12 +171,17 @@ import dev.orestegabo.sequorider.ui.route.ActiveRouteScreen
 import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofScreen
 import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofDraft
 import dev.orestegabo.sequorider.ui.route.IncidentReportScreen
+import dev.orestegabo.sequorider.ui.route.RiderRoadsideIncidentScreen
+import dev.orestegabo.sequorider.ui.route.RiderOfflineOperationKind
+import dev.orestegabo.sequorider.ui.route.RiderOfflineProofStatus
+import dev.orestegabo.sequorider.ui.route.RiderOfflineRouteUi
 import dev.orestegabo.sequorider.ui.route.riderMissionStep
 import dev.orestegabo.sequorider.ui.route.problemReasons
 import dev.orestegabo.sequorider.ui.zones.RiderDeliveryZonesFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -185,6 +200,7 @@ import kotlinx.serialization.json.contentOrNull
 import dev.orestegabo.sequorider.platform.rememberRiderActiveMissionStore
 import dev.orestegabo.sequorider.platform.rememberRiderConnectivity
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -197,6 +213,7 @@ fun SequoRiderShell(
 ) {
     var currentSection by remember { mutableStateOf(RiderSection.Home) }
     val activeMissionStore = rememberRiderActiveMissionStore()
+    val offlineActionStore = rememberRiderOfflineActionStore()
     val connectivity = rememberRiderConnectivity()
     val navigationOptions = LocalRiderNavigation.current.options
     val languagePreferences = rememberRiderLanguagePreferences()
@@ -289,6 +306,7 @@ fun SequoRiderShell(
     var displaySettingsOpen by remember(missionRepository) { mutableStateOf(false) }
     var offlinePilotOpen by remember { mutableStateOf(false) }
     var homeSupportOpen by remember(missionRepository) { mutableStateOf(false) }
+    var roadsideHelpOpen by remember(missionRepository) { mutableStateOf(false) }
     var coursesTab by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(CoursesTab.InProgress) }
     var missionRefreshJob by remember(missionRepository) { mutableStateOf<Job?>(null) }
     var missionsLoading by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
@@ -308,6 +326,16 @@ fun SequoRiderShell(
     var pendingCancellation by remember(missionRepository) { mutableStateOf<MissionCancellationAttempt?>(null) }
     var trackedProblem by remember(missionRepository) { mutableStateOf<TrackedProblem?>(null) }
     var releasedAssignment by remember(missionRepository) { mutableStateOf<RiderReleasedAssignment?>(null) }
+    val offlineOutbox = remember(missionRepository, offlineActionStore) {
+        signedInUser?.id?.takeIf { !useLocalDemo && courierWorkspace }
+            ?.let { RiderDeliveryOutbox(it, offlineActionStore) }
+    }
+    var offlineLastRoute by remember(missionRepository) { mutableStateOf<LastConfirmedRiderRoute?>(null) }
+    var offlineFailure by remember(missionRepository) { mutableStateOf<Pair<String, RiderText>?>(null) }
+    var offlineManualRetry by remember(missionRepository) { mutableStateOf<String?>(null) }
+    var offlineCorrection by remember(missionRepository) { mutableStateOf<String?>(null) }
+    var offlineQueueLoadFailed by remember(missionRepository) { mutableStateOf(false) }
+    var offlineRetryRevision by remember(missionRepository) { mutableStateOf(0) }
     var deliveryProof by remember(missionRepository) { mutableStateOf<DeliveryProofVisit?>(null) }
     val proofDraft = remember(deliveryProof?.missionId, deliveryProof?.courierId, deliveryProof?.pickupAt) {
         HomeDeliveryProofDraft()
@@ -353,11 +381,13 @@ fun SequoRiderShell(
         canRetrySavedSession = false
         val signOutFromGoogle = signedInUser?.provider.equals("GOOGLE", ignoreCase = true)
         workspaceScope.cancel()
+        offlineOutbox?.clearInputs()
         signedInUser = null
         sessionOriginToken = null
         currentSection = RiderSection.Home
         scope.launch {
             try {
+                riderRequest { offlineOutbox?.clear() }
                 riderRequest { authRepository.logout() }
                     .onFailure { authError = RiderText.AuthSignOutFailed }
                 if (signOutFromGoogle) riderRequest { onGoogleSignOut() }
@@ -591,7 +621,13 @@ fun SequoRiderShell(
     fun missionReadFailed(error: Throwable) {
         missionsOffline = true
         missionsAccessDenied = riderAccessDenied(error)
-        if (missionsAccessDenied) missions = emptyList()
+        if (missionsAccessDenied) {
+            missions = emptyList()
+            offlineLastRoute = null
+            offlineOutbox?.clearInputs()
+            deliveryProof = null
+            incidentVisit = null
+        }
     }
 
     fun selectActiveRoute(mission: RiderMission) {
@@ -654,7 +690,7 @@ fun SequoRiderShell(
         if (selectedMissionId != tracked.missionId || trackedProblem?.missionId != tracked.missionId ||
             trackedProblem?.idempotencyKey != tracked.idempotencyKey
         ) return
-        if (tracked.unconfirmedDraft?.photo != null && !receipt.photoAttached) return
+        if (tracked.unconfirmedDraft?.matchesRecordedReport(receipt.photoAttached, receipt.requestParcelTransfer) == false) return
         trackedProblem = tracked.copy(unconfirmedReport = null)
         closeRecordedIncident(tracked.missionId)
         missionActionError = null
@@ -1117,10 +1153,23 @@ fun SequoRiderShell(
     val detailMissing = (detailReadFailure as? RiderMissionApiException)?.statusCode == 404
     val detailDenied = detailReadFailure?.let(::riderAccessDenied) == true
     val detailLoading = !missionsOffline && (missionsLoading || !missionListConfirmed || (detailSummary != null && detailResult == null))
-    val cachedRoute = detailSummary?.takeIf {
-        currentSection == RiderSection.ActiveRoute && !detailMissing && !detailDenied &&
-            (missionsOffline || detailReadFailure != null)
+    LaunchedEffect(missionRepository, currentSection, detailMission, detailDenied, detailMissing, missionsAccessDenied) {
+        if (detailDenied || detailMissing || missionsAccessDenied) {
+            offlineLastRoute = null
+            offlineOutbox?.clearInputs()
+            deliveryProof = null
+            incidentVisit = null
+        } else if (currentSection == RiderSection.ActiveRoute && detailMission?.isInProgress() == true) {
+            offlineLastRoute = LastConfirmedRiderRoute(detailMission, Clock.System.now())
+        }
     }
+    val routeDisconnected = networkAvailable == false || missionsOffline ||
+        (detailReadFailure != null && !detailDenied && !detailMissing)
+    val cachedSummary = detailSummary?.takeIf {
+        currentSection == RiderSection.ActiveRoute && !missionsAccessDenied && !detailMissing && !detailDenied && routeDisconnected
+    }
+    val cachedDetail = offlineLastRoute?.takeIf { cachedSummary?.sameOfflineRoute(it.mission) == true }
+    val cachedRoute = cachedDetail?.mission ?: cachedSummary
     val waitingForProblemReadback = detailSummary == null && selectedMissionId != null &&
         trackedProblem?.missionId == selectedMissionId && releasedAssignment == null
     val routeReadMessage = when {
@@ -1160,6 +1209,187 @@ fun SequoRiderShell(
 
     fun canMutateRoute(mission: RiderMission): Boolean = missionActionInProgressId == null && !missionsLoading &&
         !missionsOffline && missionListConfirmed && detailMission == mission
+
+    fun requestOfflineSync() {
+        offlineManualRetry = null
+        offlineRetryRevision++
+        if (!missionsLoading && networkAvailable != false) refreshDetail()
+    }
+
+    fun canStageOffline(mission: RiderMission, kind: RiderOfflineActionKind, roadside: Boolean = false): Boolean {
+        val outbox = offlineOutbox ?: return false
+        if (!outbox.loaded || offlineQueueLoadFailed || missionsAccessDenied || detailDenied ||
+            missionActionInProgressId != null || mission.offlineAction(kind, roadside) == null
+        ) return false
+        val current = if (routeDisconnected) cachedDetail?.mission else detailMission
+        if (current != mission) return false
+        val existing = outbox.actions.firstOrNull { it.matchesAssignment(mission) }
+        return existing == null || (existing.kind == kind && existing.roadside == roadside &&
+            existing.phase == RiderOfflineActionPhase.NEEDS_REENTRY)
+    }
+
+    fun stageOfflineAction(
+        mission: RiderMission,
+        kind: RiderOfflineActionKind,
+        input: RiderOfflineInput,
+        roadside: Boolean = false,
+    ) {
+        val outbox = offlineOutbox ?: return
+        val marker = mission.offlineAction(kind, roadside) ?: return
+        if (!canStageOffline(mission, kind, roadside)) return
+        missionActionInProgressId = mission.id
+        missionActionError = null
+        missionActionStatus = null
+        offlineFailure = null
+        workspaceScope.launch {
+            try {
+                val staged = riderRequest { outbox.stage(marker, input) }.getOrNull() == true
+                if (staged) {
+                    offlineCorrection = null
+                    offlineRetryRevision++
+                    if (kind == RiderOfflineActionKind.INCIDENT) incidentVisit = null
+                } else {
+                    offlineFailure = mission.id to RiderText.OfflineActionSaveFailed
+                }
+            } finally {
+                missionActionInProgressId = null
+            }
+        }
+    }
+
+    suspend fun syncStagedAction(outbox: RiderDeliveryOutbox, action: RiderOfflineAction) {
+        missionActionInProgressId = action.missionId
+        var recorded = action
+        try {
+            missionRefreshJob?.cancelAndJoin()
+            val result = missionRepository.syncOfflineAction(action, outbox.input(action)) {
+                if (recorded.phase != RiderOfflineActionPhase.MAY_HAVE_BEEN_SENT) {
+                    val started = riderRequest {
+                        outbox.changePhase(recorded, RiderOfflineActionPhase.MAY_HAVE_BEEN_SENT)
+                    }.getOrNull() ?: return@syncOfflineAction false
+                    recorded = started
+                }
+                if (recorded.kind == RiderOfflineActionKind.HOME_DELIVERY) outbox.forgetInput(recorded)
+                true
+            }
+            val currentAssignment = missions.firstOrNull { it.id == recorded.missionId }
+            val affectsSelectedRoute = selectedMissionId == recorded.missionId &&
+                (currentAssignment == null || recorded.matchesAssignment(currentAssignment))
+            when (result) {
+                is RiderOfflineSyncResult.Delivered -> {
+                    offlineFailure = null
+                    missions = missions.replaceMission(result.mission)
+                    val visit = deliveryProof
+                    if (visit != null && visit.matches(result.mission)) {
+                        deliveryProof = visit.copy(confirmed = true)
+                    }
+                    forgetActiveRoute(recorded.missionId)
+                    reloadMissionList()
+                    detailRetry++
+                    riderRequest { outbox.finish(recorded) }
+                }
+                is RiderOfflineSyncResult.IncidentRecorded -> {
+                    offlineFailure = null
+                    when (val completed = result.result) {
+                        is RiderProblemReportResult.Active -> {
+                            missions = missions.replaceMission(completed.mission)
+                            if (affectsSelectedRoute) {
+                                closeRecordedIncident(recorded.missionId)
+                                missionActionStatus = RiderText.FieldReportRecorded
+                            }
+                        }
+                        is RiderProblemReportResult.Receipt -> {
+                            if (affectsSelectedRoute) {
+                                val reference = missions.firstOrNull { it.id == recorded.missionId }?.displayReference
+                                    ?: offlineLastRoute?.mission?.takeIf { it.id == recorded.missionId }?.displayReference
+                                    ?: recorded.missionId
+                                val tracked = TrackedProblem(recorded.missionId, recorded.courierId, reference, recorded.idempotencyKey)
+                                trackedProblem = tracked
+                                applyProblemReceipt(tracked, completed.receipt)
+                            }
+                        }
+                    }
+                    reloadMissionList()
+                    detailRetry++
+                    riderRequest { outbox.finish(recorded) }
+                }
+                is RiderOfflineSyncResult.Reenter -> {
+                    outbox.forgetInput(recorded)
+                    val saved = riderRequest {
+                        outbox.changePhase(recorded, RiderOfflineActionPhase.NEEDS_REENTRY)
+                    }.getOrNull() != null
+                    if (!saved) offlineManualRetry = recorded.missionId
+                    offlineFailure = when {
+                        !saved -> recorded.missionId to RiderText.OfflineActionSaveFailed
+                        result.error != null -> recorded.missionId to missionActionText(result.error)
+                        else -> null
+                    }
+                }
+                is RiderOfflineSyncResult.RetryManually -> {
+                    offlineManualRetry = recorded.missionId
+                    offlineFailure = recorded.missionId to missionActionText(result.error)
+                }
+                is RiderOfflineSyncResult.NoLongerAssigned -> {
+                    if (affectsSelectedRoute) {
+                        offlineFailure = recorded.missionId to RiderText.OfflineActionAssignmentChanged
+                        if (offlineLastRoute?.mission?.let(recorded::matchesAssignment) == true) offlineLastRoute = null
+                        if (deliveryProof?.missionId == recorded.missionId) deliveryProof = null
+                        if (incidentVisit?.assignment?.id == recorded.missionId) incidentVisit = null
+                    }
+                    val error = result.error
+                    if (error != null && riderAccessDenied(error)) {
+                        missionReadFailed(error)
+                    } else {
+                        reloadMissionList()
+                        detailRetry++
+                    }
+                    riderRequest { outbox.finish(recorded) }
+                }
+                RiderOfflineSyncResult.MarkerUnavailable -> {
+                    offlineManualRetry = recorded.missionId
+                    offlineFailure = recorded.missionId to RiderText.OfflineActionSaveFailed
+                }
+                RiderOfflineSyncResult.Waiting -> Unit
+            }
+        } finally {
+            missionActionInProgressId = null
+        }
+    }
+
+    LaunchedEffect(offlineOutbox) {
+        if (offlineOutbox != null) {
+            offlineQueueLoadFailed = riderRequest { offlineOutbox.load() }.isFailure
+        }
+    }
+
+    val queuedIds = offlineOutbox?.actions.orEmpty().map { it.idempotencyKey }
+    LaunchedEffect(offlineOutbox, lifecycle, queuedIds, offlineRetryRevision, offlineQueueLoadFailed) {
+        val outbox = offlineOutbox ?: return@LaunchedEffect
+        if (queuedIds.isEmpty() && !offlineQueueLoadFailed) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (offlineQueueLoadFailed) {
+                delay(1_000)
+                offlineQueueLoadFailed = riderRequest { outbox.load() }.isFailure
+                if (offlineQueueLoadFailed) return@repeatOnLifecycle
+            }
+            var lastAttemptAt: Instant? = null
+            while (isActive) {
+                if (networkAvailable != true) lastAttemptAt = null
+                val next = outbox.actions.firstOrNull {
+                    it.phase != RiderOfflineActionPhase.NEEDS_REENTRY && it.missionId != offlineManualRetry
+                }
+                if (next != null && networkAvailable == true && !missionsAccessDenied &&
+                    missionActionInProgressId == null && (lastAttemptAt?.let {
+                        Clock.System.now().toEpochMilliseconds() - it.toEpochMilliseconds() >= MissionRefreshIntervalMillis
+                    } != false)
+                ) {
+                    lastAttemptAt = Clock.System.now()
+                    syncStagedAction(outbox, next)
+                }
+                delay(750)
+            }
+        }
+    }
 
     fun cancelMission(mission: RiderMission, reason: String) {
         val assignmentAttempt = mission.assignmentAttempt ?: return
@@ -1205,7 +1435,7 @@ fun SequoRiderShell(
         onConfirmed: (RiderMission) -> Unit = {},
         action: suspend () -> RiderMission,
     ) {
-        if (!canMutateRoute(mission)) return
+        if (!canMutateRoute(mission) || offlineOutbox?.actions.orEmpty().any { it.matchesAssignment(mission) }) return
         missionActionInProgressId = mission.id
         missionRefreshJob?.cancel()
         workspaceScope.launch {
@@ -1236,7 +1466,16 @@ fun SequoRiderShell(
         }
     }
 
-    fun reportFieldProblem(mission: RiderMission, draft: RiderProblemDraft) {
+    fun reportFieldProblem(mission: RiderMission, draft: RiderProblemDraft, roadside: Boolean = false) {
+        val action = mission.offlineAction(RiderOfflineActionKind.INCIDENT, roadside)
+        if (offlineOutbox != null && action != null) {
+            stageOfflineAction(
+                mission, RiderOfflineActionKind.INCIDENT,
+                RiderOfflineInput.Incident(mission.fieldProblemReport(draft)),
+                roadside = roadside,
+            )
+            return
+        }
         if (!canMutateRoute(mission)) return
         val retry = trackedProblem?.takeIf { it.missionId == mission.id && it.courierId == mission.courierId }
             ?.unconfirmedReport?.takeIf { incidentVisit?.matches(mission) == true }
@@ -1289,14 +1528,94 @@ fun SequoRiderShell(
     }
 
     fun openDeliveryIncident(mission: RiderMission) {
-        if (!canMutateRoute(mission) || mission.status != MissionStatus.PICKED_UP_FROM_SELLER ||
-            mission.incident?.awaitingOperations == true
+        if ((!canMutateRoute(mission) && !canStageOffline(mission, RiderOfflineActionKind.INCIDENT)) ||
+            mission.status != MissionStatus.PICKED_UP_FROM_SELLER || mission.incident?.awaitingOperations == true
         ) return
         val step = riderMissionStep(mission.status, mission.destinationType)
         val reasons = step.problemReasons()
         if (reasons.isEmpty()) return
+        if (offlineOutbox != null && mission.offlineAction(RiderOfflineActionKind.INCIDENT) != null &&
+            !canStageOffline(mission, RiderOfflineActionKind.INCIDENT)
+        ) return
+        offlineCorrection = offlineOutbox?.actions?.firstOrNull {
+            it.matchesAssignment(mission) && it.kind == RiderOfflineActionKind.INCIDENT &&
+                it.phase == RiderOfflineActionPhase.NEEDS_REENTRY
+        }?.idempotencyKey
         if (trackedProblem?.takeIf { it.missionId == mission.id }?.unconfirmedReport == null) missionActionError = null
         incidentVisit = IncidentReportVisit(mission, reasons)
+    }
+
+    fun openRoadsideIncident() {
+        val scopedMission = (if (routeDisconnected) cachedDetail?.mission else detailMission)?.takeUnless {
+            currentSection != RiderSection.ActiveRoute || missionsAccessDenied || detailDenied || detailMissing ||
+                it.courierId.isNullOrBlank()
+        }
+        if (scopedMission == null) {
+            roadsideHelpOpen = true
+            return
+        }
+        offlineCorrection = offlineOutbox?.actions?.firstOrNull {
+            it.matchesAssignment(scopedMission) && it.kind == RiderOfflineActionKind.INCIDENT && it.roadside &&
+                it.phase == RiderOfflineActionPhase.NEEDS_REENTRY
+        }?.idempotencyKey
+        if (trackedProblem?.takeIf { it.missionId == scopedMission.id }?.unconfirmedReport == null) missionActionError = null
+        incidentVisit = IncidentReportVisit(scopedMission, emptyList(), roadside = true)
+    }
+
+    fun openHomeProof(mission: RiderMission) {
+        val courierId = mission.courierId?.takeIf(String::isNotBlank) ?: return
+        if ((!canMutateRoute(mission) && !canStageOffline(mission, RiderOfflineActionKind.HOME_DELIVERY)) ||
+            mission.destinationType != MissionDestinationType.CUSTOMER_ADDRESS ||
+            mission.status != MissionStatus.PICKED_UP_FROM_SELLER
+        ) return
+        if (offlineOutbox != null && mission.offlineAction(RiderOfflineActionKind.HOME_DELIVERY) != null &&
+            !canStageOffline(mission, RiderOfflineActionKind.HOME_DELIVERY)
+        ) return
+        offlineCorrection = offlineOutbox?.actions?.firstOrNull {
+            it.matchesAssignment(mission) && it.kind == RiderOfflineActionKind.HOME_DELIVERY &&
+                it.phase == RiderOfflineActionPhase.NEEDS_REENTRY
+        }?.idempotencyKey
+        missionActionError = null
+        deliveryProof = DeliveryProofVisit(mission.id, courierId, mission.pickupAt)
+    }
+
+    fun offlineUi(mission: RiderMission?): RiderOfflineRouteUi? {
+        if (missionsAccessDenied || detailDenied || detailMissing) return null
+        val action = offlineOutbox?.actions.orEmpty().firstOrNull {
+            if (mission != null) it.matchesAssignment(mission) else it.missionId == selectedMissionId
+        }
+        if (!routeDisconnected && action == null && !offlineQueueLoadFailed) return null
+        val proofStatus = when {
+            action == null -> RiderOfflineProofStatus.None
+            action.missionId == missionActionInProgressId -> RiderOfflineProofStatus.Syncing
+            action.missionId == offlineManualRetry -> RiderOfflineProofStatus.NeedsAttention
+            action.phase == RiderOfflineActionPhase.NEEDS_REENTRY -> RiderOfflineProofStatus.NeedsReentry
+            else -> RiderOfflineProofStatus.Pending
+        }
+        val homeCapture = mission?.let { canStageOffline(it, RiderOfflineActionKind.HOME_DELIVERY) } == true
+        val incidentCapture = mission?.let { canStageOffline(it, RiderOfflineActionKind.INCIDENT) } == true
+        return RiderOfflineRouteUi(
+            lastConfirmedAt = cachedDetail?.at,
+            canCaptureHomeProof = homeCapture,
+            canQueueIncident = incidentCapture,
+            proofStatus = proofStatus,
+            onRetrySync = (::requestOfflineSync).takeIf {
+                networkAvailable != false && (offlineQueueLoadFailed || (action != null && proofStatus != RiderOfflineProofStatus.NeedsReentry))
+            },
+            onCorrectProof = when {
+                action?.kind == RiderOfflineActionKind.HOME_DELIVERY && homeCapture -> ({ openHomeProof(checkNotNull(mission)) })
+                action?.kind == RiderOfflineActionKind.INCIDENT && action.roadside &&
+                    mission?.let { canStageOffline(it, RiderOfflineActionKind.INCIDENT, roadside = true) } == true -> ::openRoadsideIncident
+                action?.kind == RiderOfflineActionKind.INCIDENT && !action.roadside && incidentCapture ->
+                    ({ openDeliveryIncident(checkNotNull(mission)) })
+                else -> null
+            },
+            operationKind = when (action?.kind) {
+                RiderOfflineActionKind.HOME_DELIVERY -> RiderOfflineOperationKind.HomeProof
+                RiderOfflineActionKind.INCIDENT -> RiderOfflineOperationKind.Incident
+                null -> null
+            },
+        )
     }
 
     fun changeLanguage(selected: AppLanguage) {
@@ -1593,43 +1912,100 @@ fun SequoRiderShell(
             return@CompositionLocalProvider
         }
 
+        if (roadsideHelpOpen) {
+            RiderRoadsideIncidentScreen(
+                mission = null,
+                submitting = false,
+                canSend = false,
+                canQueue = false,
+                problem = null,
+                offlineRoute = null,
+                onBack = { roadsideHelpOpen = false },
+                onSubmit = {},
+                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+            return@CompositionLocalProvider
+        }
+
+        val routeForOfflineUi = detailMission ?: cachedRoute
+        val offlineRoute = offlineUi(routeForOfflineUi)
+        val correctingQueuedAction = offlineCorrection != null && offlineOutbox?.actions.orEmpty().any {
+            it.idempotencyKey == offlineCorrection && it.missionId == selectedMissionId &&
+                it.phase == RiderOfflineActionPhase.NEEDS_REENTRY
+        }
+        val formOfflineRoute = if (correctingQueuedAction) offlineRoute?.copy(
+            proofStatus = RiderOfflineProofStatus.None,
+        ) else offlineRoute
+        val routeOfflineError = offlineFailure?.takeIf { it.first == selectedMissionId }?.second
+            ?: RiderText.OfflineActionSaveFailed.takeIf { offlineQueueLoadFailed }
         val reportVisit = incidentVisit?.takeIf {
             currentSection == RiderSection.ActiveRoute && it.assignment.id == selectedMissionId
         }
         if (reportVisit != null) {
             val submitting = missionActionInProgressId == reportVisit.assignment.id
             val denied = missionsAccessDenied || detailDenied
-            val disconnected = missionsOffline || networkAvailable == false
-            val current = detailMission?.takeIf {
-                reportVisit.matches(it) && it.incident?.awaitingOperations != true && !denied && !disconnected
+            val disconnected = routeDisconnected
+            val current = routeForOfflineUi?.takeIf {
+                reportVisit.matches(it) && it.incident?.awaitingOperations != true && !denied &&
+                    it.status in setOf(MissionStatus.ACCEPTED_BY_COURIER, MissionStatus.PICKED_UP_FROM_SELLER)
             }
-            val canSend = current?.let(::canMutateRoute) == true && !detailLoading
+            val canQueue = disconnected && current?.let {
+                canStageOffline(it, RiderOfflineActionKind.INCIDENT, reportVisit.roadside)
+            } == true
+            val canSend = !disconnected && current?.let(::canMutateRoute) == true && !detailLoading &&
+                (current.offlineAction(RiderOfflineActionKind.INCIDENT, reportVisit.roadside) == null || offlineOutbox == null ||
+                    canStageOffline(current, RiderOfflineActionKind.INCIDENT, reportVisit.roadside))
             val retry = trackedProblem?.takeIf {
                 it.missionId == reportVisit.assignment.id && it.courierId == reportVisit.assignment.courierId
             }?.unconfirmedDraft
             val problem = when {
                 denied -> RiderText.MissionReadDenied
-                disconnected -> RiderText.OfflineMissions
+                routeOfflineError != null -> routeOfflineError
+                disconnected && !canQueue -> RiderText.OfflineMissions
                 missionActionError != null -> missionActionError
                 current == null && !detailLoading -> routeReadMessage ?: RiderText.FieldReportRouteChanged
                 else -> null
             }
-            key(reportVisit.assignment.id, reportVisit.assignment.courierId, reportVisit.assignment.pickupAt) {
-                IncidentReportScreen(
-                    mission = current ?: reportVisit.assignment,
-                    reasons = reportVisit.reasons,
-                    retryDraft = retry,
-                    submitting = submitting,
-                    canSend = canSend,
-                    problem = problem,
-                    onBack = {
-                        incidentVisit = null
-                        missionActionError = null
-                    },
-                    onRetryRead = (::refreshDetail).takeUnless { denied || submitting || detailLoading },
-                    onSubmit = { draft -> if (canSend) reportFieldProblem(current, draft) },
-                    modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
-                )
+            val onCloseReport: () -> Unit = {
+                incidentVisit = null
+                missionActionError = null
+            }
+            val retryRead = (::refreshDetail).takeUnless { denied || submitting || detailLoading }
+            val submitReport: (RiderProblemDraft) -> Unit = { draft ->
+                if (canSend || canQueue) reportFieldProblem(current, draft, roadside = reportVisit.roadside)
+            }
+            val reportModifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+            key(reportVisit.assignment.id, reportVisit.assignment.courierId, reportVisit.assignment.pickupAt, reportVisit.roadside) {
+                if (reportVisit.roadside) {
+                    RiderRoadsideIncidentScreen(
+                        mission = (current ?: reportVisit.assignment).takeUnless { denied || detailMissing },
+                        retryDraft = retry,
+                        submitting = submitting,
+                        canSend = canSend,
+                        canQueue = canQueue,
+                        problem = problem,
+                        onBack = onCloseReport,
+                        onRetryRead = retryRead,
+                        onSubmit = submitReport,
+                        offlineRoute = formOfflineRoute,
+                        modifier = reportModifier,
+                    )
+                } else {
+                    IncidentReportScreen(
+                        mission = current ?: reportVisit.assignment,
+                        reasons = reportVisit.reasons,
+                        retryDraft = retry,
+                        submitting = submitting,
+                        canSend = canSend,
+                        problem = problem,
+                        onBack = onCloseReport,
+                        onRetryRead = retryRead,
+                        onSubmit = submitReport,
+                        canQueue = canQueue,
+                        offlineRoute = formOfflineRoute,
+                        modifier = reportModifier,
+                    )
+                }
             }
             return@CompositionLocalProvider
         }
@@ -1640,8 +2016,8 @@ fun SequoRiderShell(
         if (proofVisit != null) {
             val proofBusy = missionActionInProgressId == proofVisit.missionId
             val proofDenied = missionsAccessDenied || detailDenied
-            val proofOffline = missionsOffline || networkAvailable == false
-            val scopedMission = detailMission?.takeIf { !proofDenied && !proofOffline && proofVisit.matches(it) }
+            val proofOffline = routeDisconnected
+            val scopedMission = routeForOfflineUi?.takeIf { !proofDenied && proofVisit.matches(it) }
             val proofMission = scopedMission?.takeIf {
                 it.status == MissionStatus.PICKED_UP_FROM_SELLER && it.incident?.awaitingOperations != true
             }
@@ -1650,11 +2026,42 @@ fun SequoRiderShell(
             val proofError = when {
                 confirmed -> null
                 proofDenied -> RiderText.MissionReadDenied
+                routeOfflineError != null -> routeOfflineError
                 missionActionError != null -> missionActionError
                 proofMission == null && !detailLoading && !proofOffline -> routeReadMessage ?: RiderText.DeliveryStepChanged
                 else -> null
             }
-            val canSubmit = !confirmed && proofMission?.let(::canMutateRoute) == true
+            val canSubmit = !confirmed && !proofOffline && proofMission?.let(::canMutateRoute) == true &&
+                (proofMission.offlineAction(RiderOfflineActionKind.HOME_DELIVERY) == null ||
+                    offlineOutbox == null || canStageOffline(proofMission, RiderOfflineActionKind.HOME_DELIVERY))
+            val canQueue = !confirmed && proofOffline && proofMission?.let {
+                canStageOffline(it, RiderOfflineActionKind.HOME_DELIVERY)
+            } == true
+
+            fun confirmProof(pin: String, note: String) {
+                val mission = proofMission ?: return
+                if (!canSubmit && !canQueue) return
+                val needsPin = ProofRequirement.DELIVERY_PIN in mission.proofRequirements
+                val validPin = pin.takeIf { needsPin && it.length == 6 && it.all { digit -> digit in '0'..'9' } }
+                val proofNote = note.trim().takeIf(String::isNotBlank)
+                when {
+                    needsPin && validPin == null -> missionActionError = RiderText.DeliveryPinRequired
+                    !needsPin && proofNote == null -> missionActionError = RiderText.RouteDeliveryProof
+                    validPin != null && proofNote?.contains(validPin) == true ->
+                        missionActionError = RiderText.DeliveryProofContainsPin
+                    offlineOutbox != null && mission.offlineAction(RiderOfflineActionKind.HOME_DELIVERY) != null ->
+                        stageOfflineAction(
+                            mission, RiderOfflineActionKind.HOME_DELIVERY, RiderOfflineInput.HomeProof(validPin, proofNote),
+                        )
+                    else -> updateMissionAction(mission, onConfirmed = { updated ->
+                        if (deliveryProof == proofVisit && proofVisit.matches(updated) &&
+                            updated.status == MissionStatus.DELIVERED_TO_CUSTOMER && !updated.deliveredAt.isNullOrBlank()
+                        ) deliveryProof = proofVisit.copy(confirmed = true)
+                    }) {
+                        missionRepository.completeCustomerDeliveryWithReadback(mission, validPin, proofNote)
+                    }
+                }
+            }
 
             fun closeProof() {
                 if (proofBusy && !confirmed) return
@@ -1674,34 +2081,16 @@ fun SequoRiderShell(
                 actionInProgress = proofBusy,
                 isOffline = proofOffline && !proofDenied,
                 actionError = proofError,
-                isLoading = detailLoading && !proofDenied,
+                isLoading = detailLoading && !proofDenied && !proofOffline,
                 canSubmit = canSubmit,
                 confirmed = confirmed,
                 onBack = ::closeProof,
                 onDone = ::closeProof,
-                onProblem = { if (canSubmit) openDeliveryIncident(proofMission) },
+                onProblem = { if (canSubmit || canQueue) openDeliveryIncident(proofMission) },
                 onRefresh = (::refreshDetail).takeUnless { proofBusy || confirmed || proofDenied },
-                onConfirm = { pin, note ->
-                    val mission = proofMission?.takeIf { canSubmit && canMutateRoute(it) }
-                    if (mission != null) {
-                        val needsPin = ProofRequirement.DELIVERY_PIN in mission.proofRequirements
-                        val validPin = pin.takeIf { needsPin && it.length == 6 && it.all { digit -> digit in '0'..'9' } }
-                        val proofNote = note.trim().takeIf(String::isNotBlank)
-                        when {
-                            needsPin && validPin == null -> missionActionError = RiderText.DeliveryPinRequired
-                            !needsPin && proofNote == null -> missionActionError = RiderText.RouteDeliveryProof
-                            validPin != null && proofNote?.contains(validPin) == true ->
-                                missionActionError = RiderText.DeliveryProofContainsPin
-                            else -> updateMissionAction(mission, onConfirmed = { updated ->
-                                if (deliveryProof == proofVisit && proofVisit.matches(updated) &&
-                                    updated.status == MissionStatus.DELIVERED_TO_CUSTOMER && !updated.deliveredAt.isNullOrBlank()
-                                ) deliveryProof = proofVisit.copy(confirmed = true)
-                            }) {
-                                missionRepository.completeCustomerDeliveryWithReadback(mission, validPin, proofNote)
-                            }
-                        }
-                    }
-                },
+                onConfirm = ::confirmProof,
+                onQueueOfflineProof = (::confirmProof).takeIf { canQueue },
+                offlineRoute = formOfflineRoute,
                 modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
                 retainedDraft = proofDraft,
             )
@@ -1874,6 +2263,11 @@ fun SequoRiderShell(
                             onHideKeyboard = hideKeyboard,
                             onNotifications = ::openNotifications,
                         ) {
+                            if (currentSection == RiderSection.ActiveRoute && !keyboardVisible) {
+                                TextButton(onClick = ::openRoadsideIncident) {
+                                    Text(appText(RiderText.RoadsideSos), color = colors.error)
+                                }
+                            }
                             if (!keyboardVisible && !showOfferLayout && useLocalDemo && currentSection != RiderSection.Account) {
                                 TextButton(onClick = ::exitAccount) { Text(appText(RiderText.ExitDemo)) }
                             }
@@ -1947,7 +2341,7 @@ fun SequoRiderShell(
                                 onHistory = ::openHistory,
                                 onPayout = { openSection(RiderSection.Payout) },
                                 onZones = { zonesOpen = true },
-                                onSupport = { homeSupportOpen = true },
+                                onSupport = { roadsideHelpOpen = true },
                                 onRefresh = {
                                     availabilityWriteFailed = false
                                     refreshMissions()
@@ -2039,17 +2433,23 @@ fun SequoRiderShell(
                         RiderSection.ActiveRoute -> ActiveRouteScreen(
                             mission = detailMission,
                             cachedRoute = cachedRoute,
+                            largerGuidanceText = navigationOptions.largerGuidanceText,
                             actionInProgress = missionActionInProgressId != null,
-                            isOffline = missionsOffline,
-                            isLoading = detailLoading,
+                            isOffline = routeDisconnected,
+                            isLoading = detailLoading && !routeDisconnected,
                             accessDenied = missionsAccessDenied || detailDenied,
-                            actionFailed = missionActionError != null,
-                            actionErrorText = missionActionError,
+                            actionFailed = missionActionError != null || routeOfflineError != null,
+                            actionErrorText = routeOfflineError ?: missionActionError,
+                            offlineRoute = offlineRoute,
                             actionStatusText = missionActionStatus,
                             retryProblemDraft = trackedProblem?.takeIf { it.missionId == detailMission?.id }?.unconfirmedDraft,
                             releasedAssignment = releasedAssignment,
                             readMessage = routeReadMessage,
-                            onRetryRead = if (missionsOffline || detailReadFailure != null || waitingForProblemReadback) ::refreshDetail else null,
+                            onRetryRead = when {
+                                offlineQueueLoadFailed -> ::requestOfflineSync
+                                routeDisconnected || waitingForProblemReadback -> ::refreshDetail
+                                else -> null
+                            },
                             onRefresh = ::refreshDetail,
                             onMarkPickupDone = { mission, custodyNote, receivedPackageCount ->
                                 if (custodyNote.isNotBlank() && mission.status == MissionStatus.ACCEPTED_BY_COURIER &&
@@ -2060,25 +2460,18 @@ fun SequoRiderShell(
                                     }
                                 }
                             },
-                            onOpenDeliveryProof = { mission ->
-                                val courierId = mission.courierId?.takeIf(String::isNotBlank)
-                                if (courierId != null && canMutateRoute(mission) &&
-                                    mission.destinationType == MissionDestinationType.CUSTOMER_ADDRESS &&
-                                    mission.status == MissionStatus.PICKED_UP_FROM_SELLER
-                                ) {
-                                    missionActionError = null
-                                    deliveryProof = DeliveryProofVisit(mission.id, courierId, mission.pickupAt)
-                                }
-                            },
+                            onOpenDeliveryProof = ::openHomeProof,
                             onConfirmRelayDeposit = { mission, slotCode, proof ->
                                 updateMissionAction(mission) {
                                     missionRepository.completeRelayDepositWithReadback(mission, slotCode, proof)
                                 }
                             },
-                            onReportProblem = ::reportFieldProblem,
+                            onReportProblem = { mission, draft -> reportFieldProblem(mission, draft) },
                             onOpenDeliveryIncident = ::openDeliveryIncident,
                             onBackToMissions = {
-                                selectedMissionId?.let(::forgetActiveRoute)
+                                selectedMissionId?.takeUnless { id ->
+                                    offlineOutbox?.actions.orEmpty().any { it.missionId == id }
+                                }?.let(::forgetActiveRoute)
                                 selectedMissionId = null
                                 trackedProblem = null
                                 releasedAssignment = null
@@ -2172,6 +2565,14 @@ private fun RiderApplicantProgress.recordsReply(requestId: String): Boolean =
 
 private const val MissionRefreshIntervalMillis = 20_000L
 
+private data class LastConfirmedRiderRoute(val mission: RiderMission, val at: Instant)
+
+private fun RiderMission.sameOfflineRoute(other: RiderMission): Boolean =
+    id == other.id && !courierId.isNullOrBlank() && courierId == other.courierId &&
+        assignmentAttempt == other.assignmentAttempt && acceptedAt == other.acceptedAt &&
+        pickupAt == other.pickupAt && status == other.status &&
+        updatedAt == other.updatedAt && destinationType == other.destinationType && relayPointId == other.relayPointId
+
 private data class DeliveryProofVisit(
     val missionId: String,
     val courierId: String,
@@ -2208,10 +2609,11 @@ private fun List<RiderMission>.replaceMission(updated: RiderMission): List<Rider
 private data class IncidentReportVisit(
     val assignment: RiderMission,
     val reasons: List<RiderProblemReason>,
+    val roadside: Boolean = false,
 ) {
     fun matches(mission: RiderMission): Boolean =
         assignment.id == mission.id && assignment.courierId == mission.courierId &&
-            assignment.acceptedAt == mission.acceptedAt && assignment.pickupAt == mission.pickupAt &&
+            assignment.assignmentAttempt == mission.assignmentAttempt && assignment.acceptedAt == mission.acceptedAt && assignment.pickupAt == mission.pickupAt &&
             assignment.status == mission.status && assignment.destinationType == mission.destinationType &&
             assignment.relayPointId == mission.relayPointId && assignment.currentStop == mission.currentStop
 }

@@ -193,7 +193,7 @@ internal fun PickupRouteHeader(
 }
 
 @Composable
-internal fun PickupRouteOverview(mission: RiderMission, enabled: Boolean) {
+internal fun PickupRouteOverview(mission: RiderMission, enabled: Boolean, offline: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val accent = missionAccent()
     val name = missionPlaceText(mission.pickupName).ifBlank { appText(RiderText.RoutePlaceUnavailable) }
@@ -233,7 +233,7 @@ internal fun PickupRouteOverview(mission: RiderMission, enabled: Boolean) {
                 PickupProgress(accent, fullTrack = true)
             }
         }
-        RiderStopActions(mission, RiderMissionStep.Pickup, enabled, outlined = true)
+        RiderStopActions(mission, RiderMissionStep.Pickup, enabled, outlined = true, offline = offline)
         return
     }
 
@@ -259,7 +259,7 @@ internal fun PickupRouteOverview(mission: RiderMission, enabled: Boolean) {
                 }
             }
             PickupProgress(accent = accent)
-            RiderStopActions(mission, RiderMissionStep.Pickup, enabled, outlined = true)
+            RiderStopActions(mission, RiderMissionStep.Pickup, enabled, outlined = true, offline = offline)
         }
     }
 }
