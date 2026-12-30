@@ -128,6 +128,7 @@ import dev.orestegabo.sequorider.ui.missions.MissionOfferScreen
 import dev.orestegabo.sequorider.ui.missions.MissionsScreen
 import dev.orestegabo.sequorider.ui.navigation.RiderBackHandler
 import dev.orestegabo.sequorider.ui.navigation.riderBackDestination
+import dev.orestegabo.sequorider.ui.navigation.pilot.RiderOfflinePilotScreen
 import dev.orestegabo.sequorider.ui.payout.PayoutScreen
 import dev.orestegabo.sequorider.ui.route.ActiveRouteScreen
 import kotlinx.coroutines.CoroutineScope
@@ -238,6 +239,7 @@ fun SequoRiderShell(
     var offerOrigin by remember(missionRepository) { mutableStateOf(RiderSection.Missions) }
     var historyOrigin by remember(missionRepository) { mutableStateOf(RiderSection.Home) }
     var zonesOpen by remember(missionRepository) { mutableStateOf(false) }
+    var offlinePilotOpen by remember { mutableStateOf(false) }
     var homeSupportOpen by remember(missionRepository) { mutableStateOf(false) }
     var chosenMissionFilter by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<MissionFilter?>(null) }
     var missionRefreshJob by remember(missionRepository) { mutableStateOf<Job?>(null) }
@@ -1073,12 +1075,24 @@ fun SequoRiderShell(
     }
 
     CompositionLocalProvider(LocalAppLanguage provides language) {
+        if (offlinePilotOpen) {
+            val closePilot = { offlinePilotOpen = false }
+            RiderBackHandler(enabled = true, onBack = closePilot)
+            RiderOfflinePilotScreen(
+                onClose = closePilot,
+                backToHome = signedInUser != null || useLocalDemo,
+                modifier = modifier,
+            )
+            return@CompositionLocalProvider
+        }
+
         if (signedInUser == null && !useLocalDemo) {
             Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 RiderAuthScreen(
                     isLoading = authLoading,
                     errorMessage = authError?.let { appText(it, language) },
                     onLanguageChange = ::changeLanguage,
+                    onOpenOfflinePilot = { offlinePilotOpen = true },
                     onRetrySavedSession = if (canRetrySavedSession) {
                         {
                             if (!authLoading) {
@@ -1260,6 +1274,7 @@ fun SequoRiderShell(
                                 }
                             },
                             onHistory = ::openHistory,
+                            onOfflinePilot = { offlinePilotOpen = true },
                         )
                     } else {
                         RiderTopBar(

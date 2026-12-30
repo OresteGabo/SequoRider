@@ -87,6 +87,7 @@ fun RiderAuthScreen(
     onFixtureLogin: (String) -> Unit = {},
     onRetrySavedSession: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onOpenOfflinePilot: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val language = LocalAppLanguage.current
@@ -189,6 +190,11 @@ fun RiderAuthScreen(
                                     modifier = Modifier.padding(end = 8.dp).size(24.dp),
                                 )
                                 Text(appText(RiderText.ContinueLocalDemo))
+                            }
+                        }
+                        if (onOpenOfflinePilot != null) {
+                            TextButton(onClick = onOpenOfflinePilot, modifier = Modifier.fillMaxWidth()) {
+                                Text(appText(RiderText.OfflineRoutePilot))
                             }
                         }
                         if (fixtureAccounts.isNotEmpty()) {

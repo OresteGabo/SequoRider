@@ -18,6 +18,7 @@ val LocalAppLanguage = compositionLocalOf { AppLanguage.English }
 enum class RiderText {
     Home,
     NavigationMenu,
+    OfflineRoutePilot,
     ContinueWithApple,
     AuthComingSoon,
     ApplicantSignInAgain,
@@ -537,6 +538,7 @@ private val englishText = mapOf(
     RiderText.ViewOffer to "View offer",
     RiderText.Home to "Home",
     RiderText.NavigationMenu to "Navigation menu",
+    RiderText.OfflineRoutePilot to "Offline route pilot",
     RiderText.ContinueWithApple to "Continue with Apple",
     RiderText.AuthComingSoon to "Coming soon",
     RiderText.ApplicantSignInAgain to "Sign in again with Google to check your Rider application.",
@@ -986,6 +988,7 @@ private val frenchText = mapOf(
     RiderText.ViewOffer to "Voir l’offre",
     RiderText.Home to "Accueil",
     RiderText.NavigationMenu to "Menu de navigation",
+    RiderText.OfflineRoutePilot to "Pilote hors ligne",
     RiderText.ContinueWithApple to "Continuer avec Apple",
     RiderText.AuthComingSoon to "Bientôt",
     RiderText.ApplicantSignInAgain to "Reconnectez-vous avec Google pour suivre votre candidature de coursier.",

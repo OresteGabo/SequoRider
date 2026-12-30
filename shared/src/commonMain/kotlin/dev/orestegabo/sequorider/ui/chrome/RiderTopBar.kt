@@ -63,6 +63,7 @@ internal fun RiderHomeTopBar(
     onAccount: () -> Unit,
     onActiveRoute: () -> Unit,
     onHistory: () -> Unit,
+    onOfflinePilot: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -100,6 +101,13 @@ internal fun RiderHomeTopBar(
                             onClick = {
                                 menuOpen = false
                                 onHistory()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(appText(RiderText.OfflineRoutePilot)) },
+                            onClick = {
+                                menuOpen = false
+                                onOfflinePilot()
                             },
                         )
                     }
