@@ -10,6 +10,7 @@ import dev.orestegabo.sequorider.model.RiderProblemReceipt
 import dev.orestegabo.sequorider.model.RiderProblemReport
 import dev.orestegabo.sequorider.model.RiderRoutePlan
 import dev.orestegabo.sequorider.model.RiderWorkAvailability
+import dev.orestegabo.sequorider.model.RiderWorkBlockReason
 
 interface RiderMissionRepository {
     fun close() = Unit
@@ -33,6 +34,7 @@ interface RiderMissionRepository {
     suspend fun reportProblem(missionId: String, report: RiderProblemReport): RiderMission
     suspend fun getProblemReceipt(missionId: String, idempotencyKey: String? = null): RiderProblemReceipt? = null
     suspend fun workAvailability(): RiderWorkAvailability
+    suspend fun setAvailableForOffers(available: Boolean): RiderWorkAvailability
     fun activeRoute(): RiderRoutePlan
 }
 
@@ -40,18 +42,23 @@ open class FakeRiderMissionRepository(
     missions: List<RiderMission> = DemoRiderData.missions,
 ) : RiderMissionRepository {
     private val missionState = missions.toMutableList()
+    private var availableForOffers = true
     private val cancellationReceipts = mutableSetOf<Pair<String, Long>>()
 
     override suspend fun listMissions(courierId: String?, status: MissionStatus?): List<RiderMission> =
         missionState
+            .filter { availableForOffers || it.status != MissionStatus.OFFERED_TO_COURIER }
             .filter { courierId == null || it.courierId == courierId }
             .filter { status == null || it.status == status }
 
     override suspend fun getMission(missionId: String, includeRecipientDetails: Boolean): RiderMission? =
-        missionState.firstOrNull { it.id == missionId }
+        missionState.firstOrNull { it.id == missionId && (availableForOffers || it.status != MissionStatus.OFFERED_TO_COURIER) }
 
     override suspend fun acceptMission(missionId: String): RiderMission =
-        updateMission(missionId) { it.copy(status = MissionStatus.ACCEPTED_BY_COURIER, acceptedAt = "local-demo") }
+        updateMission(missionId) {
+            check(availableForOffers || it.status != MissionStatus.OFFERED_TO_COURIER)
+            it.copy(status = MissionStatus.ACCEPTED_BY_COURIER, acceptedAt = "local-demo", offerAttempt = null, offerMap = null)
+        }
 
     override suspend fun declineOffer(missionId: String, offerAttempt: Long) {
         val mission = requireMission(missionId)
@@ -132,7 +139,17 @@ open class FakeRiderMissionRepository(
         }
 
     override suspend fun workAvailability(): RiderWorkAvailability =
-        RiderWorkAvailability(canTakeNewWork = true, reason = null)
+        RiderWorkAvailability(
+            canTakeNewWork = availableForOffers,
+            reason = RiderWorkBlockReason.SELF_PAUSED.takeUnless { availableForOffers },
+            availableForOffers = availableForOffers,
+            canChangeAvailability = true,
+        )
+
+    override suspend fun setAvailableForOffers(available: Boolean): RiderWorkAvailability {
+        availableForOffers = available
+        return workAvailability()
+    }
 
     override fun activeRoute(): RiderRoutePlan = DemoRiderData.routePlan
 

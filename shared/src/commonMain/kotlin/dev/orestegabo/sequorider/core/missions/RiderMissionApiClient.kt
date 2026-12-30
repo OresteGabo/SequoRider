@@ -17,6 +17,8 @@ import dev.orestegabo.sequorider.model.RiderProblemReason
 import dev.orestegabo.sequorider.model.RiderProblemReceipt
 import dev.orestegabo.sequorider.model.RiderProblemReport
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.model.RiderOfferMapPoint
+import dev.orestegabo.sequorider.model.RiderOfferMapPreview
 import dev.orestegabo.sequorider.model.RiderStopLocation
 import dev.orestegabo.sequorider.model.RiderWorkAvailability
 import dev.orestegabo.sequorider.model.RiderWorkBlockReason
@@ -33,6 +35,7 @@ import io.ktor.client.request.bearerAuth
 import io.ktor.http.contentType
 import io.ktor.client.request.get
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
@@ -40,6 +43,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.math.abs
+import kotlin.math.round
 
 class RiderMissionApiClient(
     private val baseUrl: String = NetworkConfig.BaseUrl,
@@ -162,6 +167,13 @@ class RiderMissionApiClient(
             bearer()
         }.body<RiderWorkAvailabilityDto>().toModel()
 
+    suspend fun setAvailableForOffers(available: Boolean): RiderWorkAvailability =
+        httpClient.put(apiUrl("rider/missions/availability")) {
+            bearer()
+            contentType(ContentType.Application.Json)
+            setBody(RiderOfferAvailabilityRequest(available))
+        }.body<RiderWorkAvailabilityDto>().toModel()
+
     fun close() {
         httpClient.close()
     }
@@ -237,9 +249,34 @@ class NetworkRiderMissionRepository(
         apiClient.getProblemReceipt(missionId, idempotencyKey)
 
     override suspend fun workAvailability(): RiderWorkAvailability = apiClient.workAvailability()
+    override suspend fun setAvailableForOffers(available: Boolean): RiderWorkAvailability = apiClient.setAvailableForOffers(available)
 
     override fun activeRoute() =
         dev.orestegabo.sequorider.model.RiderRoutePlan("", "", "", "", 0, emptyList())
+}
+
+@Serializable
+private data class OfferMapDto(val pickup: OfferMapPointDto? = null, val dropoff: OfferMapPointDto? = null) {
+    fun toModel(): RiderOfferMapPreview? {
+        val safePickup = pickup?.toModel()
+        val safeDropoff = dropoff?.toModel()
+        return if (safePickup == null && safeDropoff == null) null else RiderOfferMapPreview(safePickup, safeDropoff)
+    }
+}
+
+@Serializable
+private data class OfferMapPointDto(val latitude: Double, val longitude: Double) {
+    fun toModel(): RiderOfferMapPoint? {
+        if (latitude !in -85.0..85.0 || longitude !in -180.0..180.0) return null
+        if (!latitude.isOfferCellCenter() || !longitude.isOfferCellCenter()) return null
+        return RiderOfferMapPoint(latitude, longitude)
+    }
+
+    private fun Double.isOfferCellCenter(): Boolean {
+        // Only accept centers of the API's 0.02° privacy grid. Never render an exact stop as an offer preview.
+        val cell = (this - 0.01) / 0.02
+        return abs(cell - round(cell)) < 0.000001
+    }
 }
 
 @Serializable
@@ -287,6 +324,7 @@ private data class DeliveryMissionDto(
     val merchantSubOrderReference: String? = null,
     val offerAttempt: Long? = null,
     val assignmentAttempt: Long? = null,
+    val offerMap: OfferMapDto? = null,
 ) {
     fun toModel(includeRecipientDetails: Boolean = false): RiderMission {
         val scopedDetail = includeRecipientDetails && !courierId.isNullOrBlank()
@@ -405,6 +443,7 @@ private data class DeliveryMissionDto(
             },
             currentStop = currentStop,
             incident = incident?.toModel(),
+            offerMap = offerMap?.takeIf { includeRecipientDetails && status == MissionStatus.OFFERED_TO_COURIER }?.toModel(),
             consolidationReceipt = receipt?.let {
                 RiderConsolidationReceipt(it.packageReference?.trim()?.takeIf(String::isNotBlank), it.awaitingOperationsReceipt)
             },
@@ -441,13 +480,20 @@ private data class DeliveryMissionDto(
 private data class DeclineOfferRequest(val offerAttempt: Long)
 
 @Serializable
+private data class RiderOfferAvailabilityRequest(val availableForOffers: Boolean)
+
+@Serializable
 private data class RiderWorkAvailabilityDto(
     val canTakeNewWork: Boolean,
     val reason: String? = null,
+    val availableForOffers: Boolean? = null,
+    val canChangeAvailability: Boolean = false,
 ) {
     fun toModel(): RiderWorkAvailability = RiderWorkAvailability(
         canTakeNewWork = canTakeNewWork,
         reason = RiderWorkBlockReason.entries.firstOrNull { it.name == reason },
+        availableForOffers = availableForOffers,
+        canChangeAvailability = canChangeAvailability,
     )
 }
 

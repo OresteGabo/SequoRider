@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -89,12 +90,14 @@ import dev.orestegabo.sequorider.feature.auth.RiderApplicantScreen
 import dev.orestegabo.sequorider.feature.auth.RiderApplicantStage
 import dev.orestegabo.sequorider.feature.auth.RiderAuthScreen
 import dev.orestegabo.sequorider.feature.settings.AccountSettingsScreen
+import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
 import dev.orestegabo.sequorider.feature.settings.rememberRiderLanguagePreferences
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.feature.settings.missionModeText
+import dev.orestegabo.sequorider.feature.settings.workStatusText
 import dev.orestegabo.sequorider.model.DemoRiderData
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionServiceType
@@ -109,12 +112,17 @@ import dev.orestegabo.sequorider.model.RiderNotificationPreference
 import dev.orestegabo.sequorider.model.RiderNotificationPreferenceEventType
 import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.model.RiderWorkAvailability
+import dev.orestegabo.sequorider.model.RiderWorkBlockReason
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.ui.chrome.RiderBottomBar
 import dev.orestegabo.sequorider.ui.chrome.RiderBottomBarAppearance
+import dev.orestegabo.sequorider.ui.chrome.RiderHomeTopBar
 import dev.orestegabo.sequorider.ui.chrome.RiderTopBar
 import dev.orestegabo.sequorider.ui.chrome.label
 import dev.orestegabo.sequorider.ui.history.HistoryScreen
+import dev.orestegabo.sequorider.ui.home.RiderHomeScreen
+import dev.orestegabo.sequorider.ui.home.RiderHomeStatus
+import dev.orestegabo.sequorider.ui.home.riderHomeOverview
 import dev.orestegabo.sequorider.ui.missions.MissionFilter
 import dev.orestegabo.sequorider.ui.missions.MissionOfferScreen
 import dev.orestegabo.sequorider.ui.missions.MissionsScreen
@@ -142,6 +150,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import dev.orestegabo.sequorider.platform.rememberRiderActiveMissionStore
 import dev.orestegabo.sequorider.platform.rememberRiderConnectivity
+import kotlin.time.Clock
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -150,7 +159,7 @@ fun SequoRiderShell(
     onGoogleSignOut: suspend () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var currentSection by remember { mutableStateOf(RiderSection.Missions) }
+    var currentSection by remember { mutableStateOf(RiderSection.Home) }
     val activeMissionStore = rememberRiderActiveMissionStore()
     val connectivity = rememberRiderConnectivity()
     val languagePreferences = rememberRiderLanguagePreferences()
@@ -172,7 +181,7 @@ fun SequoRiderShell(
     var useLocalDemo by remember { mutableStateOf(false) }
     val courierWorkspace = useLocalDemo || signedInUser?.hasRiderAccess() == true
     val applicantUser = signedInUser?.takeUnless { courierWorkspace }
-    val profile = if (useLocalDemo) DemoRiderData.profile else dev.orestegabo.sequorider.model.RiderProfile(
+    val profile = if (useLocalDemo) DemoRiderData.profile.copy(availability = null) else dev.orestegabo.sequorider.model.RiderProfile(
         riderId = signedInUser?.id.orEmpty(),
         publicReference = signedInUser?.publicReference,
         displayName = signedInUser?.displayName.orEmpty(),
@@ -223,6 +232,13 @@ fun SequoRiderShell(
     }
     var missions by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(if (useLocalDemo) DemoRiderData.missions else emptyList<RiderMission>()) }
     var workAvailability by remember(missionRepository) { mutableStateOf<RiderWorkAvailability?>(null) }
+    var availabilityWriteInProgress by remember(missionRepository) { mutableStateOf(false) }
+    var availabilityWriteFailed by remember(missionRepository) { mutableStateOf(false) }
+    var availabilityRevision by remember(missionRepository) { mutableStateOf(0) }
+    var offerOrigin by remember(missionRepository) { mutableStateOf(RiderSection.Missions) }
+    var historyOrigin by remember(missionRepository) { mutableStateOf(RiderSection.Home) }
+    var zonesOpen by remember(missionRepository) { mutableStateOf(false) }
+    var homeSupportOpen by remember(missionRepository) { mutableStateOf(false) }
     var chosenMissionFilter by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<MissionFilter?>(null) }
     var missionRefreshJob by remember(missionRepository) { mutableStateOf<Job?>(null) }
     var missionsLoading by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
@@ -270,7 +286,7 @@ fun SequoRiderShell(
     fun exitAccount() {
         if (useLocalDemo) {
             useLocalDemo = false
-            currentSection = RiderSection.Missions
+            currentSection = RiderSection.Home
             return
         }
         if (authLoading) return
@@ -282,7 +298,7 @@ fun SequoRiderShell(
         workspaceScope.cancel()
         signedInUser = null
         sessionOriginToken = null
-        currentSection = RiderSection.Missions
+        currentSection = RiderSection.Home
         scope.launch {
             try {
                 riderRequest { authRepository.logout() }
@@ -302,7 +318,7 @@ fun SequoRiderShell(
         currentSection = if (user.hasRiderAccess() && activeMissionStore.read(user.id) != null) {
             RiderSection.ActiveRoute
         } else {
-            RiderSection.Missions
+            RiderSection.Home
         }
         signedInUser = user
         canRetrySavedSession = false
@@ -399,7 +415,7 @@ fun SequoRiderShell(
             canRetrySavedSession = false
             signedInUser = null
             sessionOriginToken = null
-            currentSection = RiderSection.Missions
+            currentSection = RiderSection.Home
         }
     }
 
@@ -506,9 +522,10 @@ fun SequoRiderShell(
             .getOrNull()
 
     suspend fun reloadWorkAvailability() {
-        if (!useLocalDemo) {
-            workAvailability = riderRequest { missionRepository.workAvailability() }.getOrNull()
-        }
+        if (availabilityWriteInProgress) return
+        val readRevision = availabilityRevision
+        val latest = riderRequest { missionRepository.workAvailability() }.getOrNull()
+        if (readRevision == availabilityRevision) workAvailability = latest
     }
 
     fun notificationReadFailed(error: Throwable) {
@@ -540,6 +557,27 @@ fun SequoRiderShell(
                 if (showLoading) missionsLoading = false
             }
         }.also { missionRefreshJob = it }
+    }
+
+    fun setOfferAvailability(available: Boolean) {
+        if (workAvailability?.canChangeAvailability != true || availabilityWriteInProgress ||
+            missionsAccessDenied || networkAvailable == false
+        ) return
+        if (workAvailability?.availableForOffers == available) return
+        availabilityRevision++
+        availabilityWriteInProgress = true
+        availabilityWriteFailed = false
+        workspaceScope.launch {
+            try {
+                riderRequest { missionRepository.setAvailableForOffers(available) }
+                    .onSuccess { workAvailability = it }
+                    .onFailure { availabilityWriteFailed = true }
+            } finally {
+                availabilityWriteInProgress = false
+            }
+            missionRefreshJob?.join()
+            refreshMissions(showLoading = false)
+        }
     }
 
     fun refreshPayout() { payoutRefresh++ }
@@ -629,6 +667,7 @@ fun SequoRiderShell(
         selectedOffer = null
         missionActionError = null
         currentSection = RiderSection.Missions
+        offerOrigin = RiderSection.Missions
         workspaceScope.launch {
             val refresh = refreshMissions()
             refresh?.join()
@@ -774,15 +813,26 @@ fun SequoRiderShell(
         }
     }
 
-    val viewingPayout = currentSection == RiderSection.Payout
+    val viewingHome = currentSection == RiderSection.Home
+    val viewingEarnings = courierWorkspace && (viewingHome || currentSection == RiderSection.Payout)
+    var homeNow by remember { mutableStateOf(Clock.System.now()) }
+    LaunchedEffect(lifecycle, viewingHome, signedInUser?.id, courierWorkspace) {
+        if (!viewingHome || !courierWorkspace) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                homeNow = Clock.System.now()
+                delay(30_000L)
+            }
+        }
+    }
     val payoutNetworkUnavailable = networkAvailable == false
-    LaunchedEffect(lifecycle, payoutRepository, payoutRefresh, viewingPayout, payoutNetworkUnavailable) {
+    LaunchedEffect(lifecycle, payoutRepository, payoutRefresh, viewingEarnings, payoutNetworkUnavailable) {
         payoutSummary = null
         payoutHistory = emptyList()
         payoutLoading = false
         payoutOffline = false
         payoutAccessDenied = false
-        if (!viewingPayout || !courierWorkspace) return@LaunchedEffect
+        if (!viewingEarnings) return@LaunchedEffect
         if (payoutNetworkUnavailable && !useLocalDemo) {
             payoutOffline = true
             return@LaunchedEffect
@@ -1067,7 +1117,7 @@ fun SequoRiderShell(
                     onLocalDemo = if (NetworkConfig.Environment == "LOCAL_FIXTURE") {
                         {
                             if (!authLoading) {
-                                currentSection = RiderSection.Missions
+                                currentSection = RiderSection.Home
                                 useLocalDemo = true
                                 authError = null
                             }
@@ -1119,16 +1169,54 @@ fun SequoRiderShell(
             return@CompositionLocalProvider
         }
 
-        val backDestination = riderBackDestination(currentSection)
-        val canGoBack = viewingOffer || backDestination != null
-        val goBack: () -> Unit = {
-            if (viewingOffer) selectedOffer = null
-            else backDestination?.let {
-                openInboxRequest = 0
-                currentSection = it
-            }
+        val backDestination = if (viewingOffer) offerOrigin else riderBackDestination(currentSection, historyOrigin)
+        val showOfferLayout = viewingOffer && confirmedDecline == null
+        val showBottomBar = !showOfferLayout
+        fun openSection(section: RiderSection) {
+            selectedOffer = null
+            openInboxRequest = 0
+            currentSection = section
         }
-        RiderBackHandler(enabled = canGoBack, onBack = goBack)
+        fun openHistory() {
+            historyOrigin = currentSection
+            openSection(RiderSection.History)
+        }
+        fun openNotifications() {
+            selectedOffer = null
+            openInboxRequest++
+            currentSection = RiderSection.Account
+            refreshNotifications(refreshPreference = !notificationPreferenceLoaded)
+        }
+        fun openOffer(mission: RiderMission) {
+            missionActionError = null
+            offerOrigin = currentSection
+            selectedOffer = OfferSelection(mission.id, mission.offerAttempt)
+            currentSection = RiderSection.Missions
+        }
+        fun openRoute(mission: RiderMission) {
+            missionActionError = null
+            if (trackedProblem?.missionId != mission.id || releasedAssignment != null) trackedProblem = null
+            releasedAssignment = null
+            selectActiveRoute(mission)
+            openSection(RiderSection.ActiveRoute)
+        }
+        fun homeRoute(): RiderMission? =
+            missions.routeSummaryFor(selectedMissionId)?.takeIf(RiderMission::isInProgress)
+                ?: missions.firstOrNull(RiderMission::isInProgress)
+
+        val goBack: () -> Unit = { backDestination?.let(::openSection) }
+        RiderBackHandler(enabled = backDestination != null, onBack = goBack)
+        if (zonesOpen) {
+            AlertDialog(
+                onDismissRequest = { zonesOpen = false },
+                title = { Text(appText(RiderText.HomeZones)) },
+                text = { Text(profile.serviceZone.ifBlank { appText(RiderText.HomeZoneMissing) }) },
+                confirmButton = {
+                    TextButton(onClick = { zonesOpen = false }) { Text(appText(RiderText.Dismiss)) }
+                },
+            )
+        }
+        if (homeSupportOpen) RiderSupportDialog(onClose = { homeSupportOpen = false })
 
         val colors = MaterialTheme.colorScheme
         val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -1142,37 +1230,66 @@ fun SequoRiderShell(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 Box(Modifier.statusBarsPadding()) {
-                    RiderTopBar(
-                        sectionTitle = if (viewingOffer) appText(RiderText.StatusOffered) else currentSection.label(),
-                        onBack = goBack.takeIf { canGoBack },
-                        missionOffer = viewingOffer,
-                        activeRoute = currentSection == RiderSection.ActiveRoute,
-                        history = currentSection == RiderSection.History,
-                        notificationUnreadCount = notifications.count { it.showsUnreadBadge },
-                        onHideKeyboard = if (keyboardVisible) {
-                            {
-                                focusManager.clearFocus()
-                                keyboard?.hide()
+                    if (viewingHome) {
+                        val availabilityLabel = when {
+                            availabilityWriteInProgress -> RiderText.HomeAvailabilityUpdating
+                            missionsOffline || networkAvailable == false -> RiderText.HomeOffline
+                            workAvailability?.reason == RiderWorkBlockReason.PAUSED -> RiderText.WorkUnavailable
+                            workAvailability?.reason == RiderWorkBlockReason.SELF_PAUSED -> RiderText.HomeOffersPaused
+                            workAvailability?.canTakeNewWork == true || workAvailability?.reason == RiderWorkBlockReason.AT_CAPACITY -> RiderText.HomeOnline
+                            workAvailability != null -> RiderText.WorkUnavailable
+                            else -> RiderText.HomeAvailabilityUnknown
+                        }
+                        RiderHomeTopBar(
+                            displayName = profile.displayName,
+                            online = workAvailability?.availableForOffers ?: (workAvailability?.canTakeNewWork == true),
+                            availabilityEnabled = workAvailability?.canChangeAvailability == true && !availabilityWriteInProgress &&
+                                !missionsOffline && networkAvailable != false,
+                            availabilityLabel = appText(availabilityLabel),
+                            onAvailabilityChange = ::setOfferAvailability,
+                            notificationUnreadCount = notifications.count { it.showsUnreadBadge },
+                            onNotifications = ::openNotifications,
+                            onAccount = { openSection(RiderSection.Account) },
+                            onActiveRoute = {
+                                val route = homeRoute()
+                                if (route != null) {
+                                    openRoute(route)
+                                } else {
+                                    chosenMissionFilter = MissionFilter.InProgress
+                                    openSection(RiderSection.Missions)
+                                }
+                            },
+                            onHistory = ::openHistory,
+                        )
+                    } else {
+                        RiderTopBar(
+                            sectionTitle = if (showOfferLayout) appText(RiderText.OfferNewTitle) else currentSection.label(),
+                            onBack = goBack.takeIf { backDestination != null },
+                            backLabel = if (backDestination == RiderSection.Home) RiderText.BackToHome else RiderText.BackToMissions,
+                            missionOffer = showOfferLayout,
+                            activeRoute = currentSection == RiderSection.ActiveRoute,
+                            history = currentSection == RiderSection.History,
+                            notificationUnreadCount = notifications.count { it.showsUnreadBadge },
+                            onHideKeyboard = if (keyboardVisible) {
+                                {
+                                    focusManager.clearFocus()
+                                    keyboard?.hide()
+                                }
+                            } else null,
+                            onNotifications = ::openNotifications,
+                        ) {
+                            if (!keyboardVisible && !showOfferLayout && useLocalDemo && currentSection != RiderSection.Account) {
+                                TextButton(onClick = ::exitAccount) { Text(appText(RiderText.ExitDemo)) }
                             }
-                        } else null,
-                        onNotifications = {
-                            selectedOffer = null
-                            openInboxRequest++
-                            currentSection = RiderSection.Account
-                            refreshNotifications(refreshPreference = !notificationPreferenceLoaded)
-                        },
-                    ) {
-                        if (!keyboardVisible && useLocalDemo && currentSection != RiderSection.Account) {
-                            TextButton(onClick = ::exitAccount) { Text(appText(RiderText.ExitDemo)) }
                         }
                     }
                 }
             },
             bottomBar = {
-                if (!keyboardVisible) {
+                if (!keyboardVisible && showBottomBar) {
                     val appearance = when {
+                        currentSection == RiderSection.Home -> RiderBottomBarAppearance.Home
                         confirmedDecline != null -> RiderBottomBarAppearance.Offers
-                        viewingOffer -> RiderBottomBarAppearance.OfferDetail
                         currentSection == RiderSection.ActiveRoute -> {
                             val relayDeposit = detailMission?.let {
                                 it.status == MissionStatus.PICKED_UP_FROM_SELLER &&
@@ -1189,11 +1306,7 @@ fun SequoRiderShell(
                     RiderBottomBar(
                         currentSection = currentSection,
                         appearance = appearance,
-                        onSectionSelected = {
-                            selectedOffer = null
-                            openInboxRequest = 0
-                            currentSection = it
-                        },
+                        onSectionSelected = ::openSection,
                         modifier = Modifier.navigationBarsPadding(),
                     )
                 }
@@ -1206,6 +1319,55 @@ fun SequoRiderShell(
                     ),
                 ) {
                     when (currentSection) {
+                        RiderSection.Home -> {
+                            val missionListKnown = missionListConfirmed && !missionsAccessDenied && !missionsOffline
+                            val overview = remember(missions, missionListKnown, payoutSummary, payoutHistory, homeNow) {
+                                riderHomeOverview(missions, missionListKnown, payoutSummary, payoutHistory, homeNow)
+                            }
+                            val offer = missions.firstOrNull {
+                                it.status == MissionStatus.OFFERED_TO_COURIER && missionListKnown &&
+                                    workAvailability?.canTakeNewWork == true && !availabilityWriteInProgress
+                            }
+                            val route = if (missionListKnown) homeRoute() else null
+                            val status = when {
+                                missionsAccessDenied -> RiderHomeStatus.Unavailable
+                                missionsOffline || networkAvailable == false -> RiderHomeStatus.Offline
+                                offer != null -> RiderHomeStatus.OfferAvailable
+                                route != null -> RiderHomeStatus.OnRoute
+                                missionsLoading || !missionListConfirmed || availabilityWriteInProgress -> RiderHomeStatus.Loading
+                                workAvailability?.reason in setOf(RiderWorkBlockReason.PAUSED, RiderWorkBlockReason.SELF_PAUSED) -> RiderHomeStatus.Paused
+                                workAvailability?.canTakeNewWork == true -> RiderHomeStatus.Searching
+                                else -> RiderHomeStatus.Unavailable
+                            }
+                            RiderHomeScreen(
+                                metrics = overview.metrics,
+                                status = status,
+                                zone = profile.serviceZone.takeIf(String::isNotBlank),
+                                nextMission = offer ?: route,
+                                latestActivity = overview.latestActivity,
+                                latestActivityKnown = missionListKnown,
+                                onOpenNext = { if (it.status == MissionStatus.OFFERED_TO_COURIER) openOffer(it) else openRoute(it) },
+                                onHistory = ::openHistory,
+                                onPayout = { openSection(RiderSection.Payout) },
+                                onZones = { zonesOpen = true },
+                                onSupport = { homeSupportOpen = true },
+                                onRefresh = {
+                                    availabilityWriteFailed = false
+                                    refreshMissions()
+                                    refreshPayout()
+                                },
+                                availabilityFeedback = when {
+                                    availabilityWriteInProgress -> appText(RiderText.HomeAvailabilityUpdating)
+                                    availabilityWriteFailed -> appText(RiderText.HomeAvailabilityError)
+                                    status == RiderHomeStatus.Unavailable && workAvailability?.reason != null ->
+                                        appText(workAvailability.workStatusText())
+                                    workAvailability?.reason == RiderWorkBlockReason.PAUSED ->
+                                        appText(RiderText.CourierPausedForOffers)
+                                    else -> null
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                         RiderSection.Missions -> if (viewingOffer) MissionOfferScreen(
                             mission = currentOffer,
                             isLoading = detailLoading || (confirmedDecline != null && missionsLoading),
@@ -1215,12 +1377,12 @@ fun SequoRiderShell(
                             onAccept = ::acceptMission,
                             onDecline = ::declineOffer,
                             onRefresh = ::refreshDetail,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().then(if (showBottomBar) Modifier else Modifier.navigationBarsPadding()),
                             declinedOfferType = confirmedDecline?.let {
                                 missionModeText(it.deliveryOptionId, it.serviceType.name)
                                     .takeUnless { type -> type == appText(RiderText.NotAvailableYet) }
                             },
-                            onBackToMissions = goBack,
+                            onBackToMissions = { openSection(RiderSection.Missions) },
                         ) else MissionsScreen(
                             missions = missions,
                             workAvailability = workAvailability,
@@ -1237,17 +1399,9 @@ fun SequoRiderShell(
                             onRefresh = { refreshMissions() },
                             onRetry = { refreshMissions() },
                             onAcceptMission = ::acceptMission,
-                            onOfferClick = { mission ->
-                                missionActionError = null
-                                selectedOffer = OfferSelection(mission.id, mission.offerAttempt)
-                            },
-                            onRouteClick = { mission ->
-                                missionActionError = null
-                                if (trackedProblem?.missionId != mission.id || releasedAssignment != null) trackedProblem = null
-                                releasedAssignment = null
-                                selectActiveRoute(mission)
-                                currentSection = RiderSection.ActiveRoute
-                            },
+                            onOfferClick = ::openOffer,
+                            onRouteClick = ::openRoute,
+                            onHistory = ::openHistory,
                             modifier = Modifier.fillMaxSize(),
                         )
                         RiderSection.ActiveRoute -> ActiveRouteScreen(
@@ -1418,6 +1572,7 @@ private fun missionActionText(error: Throwable): RiderText {
     }
     return when (code) {
         "courier_paused" -> RiderText.CourierPausedForOffers
+        "courier_self_paused" -> RiderText.HomeOffersPaused
         "courier_unavailable", "courier_not_found" -> RiderText.WorkAccountUnavailable
         "courier_workforce_unknown" -> RiderText.WorkforceConfirmationRequired
         "courier_vehicle_unknown" -> RiderText.WorkVehicleUnsupported

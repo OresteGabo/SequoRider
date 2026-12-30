@@ -12,11 +12,87 @@ import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequorider.model.RiderSection
 
 internal fun RiderSection.navigationIcon(): ImageVector = when (this) {
+    RiderSection.Home -> homeIcon
     RiderSection.Missions -> parcelIcon
     RiderSection.ActiveRoute -> routeIcon
     RiderSection.History -> historyIcon
     RiderSection.Payout -> walletIcon
     RiderSection.Account -> accountIcon
+}
+
+private val homeIcon = riderOutlineIcon("Rider.Home") {
+    moveTo(3.8f, 10.1f)
+    lineTo(12f, 3.2f)
+    lineTo(20.2f, 10.1f)
+    verticalLineTo(19.2f)
+    quadTo(20.2f, 20.8f, 18.6f, 20.8f)
+    horizontalLineTo(5.4f)
+    quadTo(3.8f, 20.8f, 3.8f, 19.2f)
+    close()
+    moveTo(10.2f, 20.8f)
+    verticalLineTo(14.2f)
+    horizontalLineTo(13.8f)
+    verticalLineTo(20.8f)
+}
+
+internal val riderSolidHomeIcon = ImageVector.Builder(
+    name = "Rider.SolidHome",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).path(fill = SolidColor(Color.Black)) {
+    moveTo(3.2f, 10.1f)
+    lineTo(11.1f, 3.4f)
+    quadTo(12f, 2.7f, 12.9f, 3.4f)
+    lineTo(20.8f, 10.1f)
+    curveTo(21.3f, 10.5f, 21.5f, 11f, 21.5f, 11.6f)
+    verticalLineTo(19.8f)
+    quadTo(21.5f, 21.5f, 19.8f, 21.5f)
+    horizontalLineTo(14f)
+    verticalLineTo(15.1f)
+    quadTo(14f, 14.5f, 13.4f, 14.5f)
+    horizontalLineTo(10.6f)
+    quadTo(10f, 14.5f, 10f, 15.1f)
+    verticalLineTo(21.5f)
+    horizontalLineTo(4.2f)
+    quadTo(2.5f, 21.5f, 2.5f, 19.8f)
+    verticalLineTo(11.6f)
+    curveTo(2.5f, 11f, 2.7f, 10.5f, 3.2f, 10.1f)
+    close()
+}.build()
+
+internal val riderMenuIcon = riderOutlineIcon("Rider.Menu") {
+    moveTo(4f, 5.5f)
+    horizontalLineTo(20f)
+    moveTo(4f, 12f)
+    horizontalLineTo(20f)
+    moveTo(4f, 18.5f)
+    horizontalLineTo(20f)
+}
+
+internal val riderClipboardIcon = riderOutlineIcon("Rider.Clipboard") {
+    moveTo(9f, 5f)
+    horizontalLineTo(6.7f)
+    quadTo(5.3f, 5f, 5.3f, 6.4f)
+    verticalLineTo(19.2f)
+    quadTo(5.3f, 20.7f, 6.7f, 20.7f)
+    horizontalLineTo(17.3f)
+    quadTo(18.7f, 20.7f, 18.7f, 19.2f)
+    verticalLineTo(6.4f)
+    quadTo(18.7f, 5f, 17.3f, 5f)
+    horizontalLineTo(15f)
+    moveTo(9f, 4.5f)
+    quadTo(9f, 3.3f, 10.2f, 3.3f)
+    horizontalLineTo(13.8f)
+    quadTo(15f, 3.3f, 15f, 4.5f)
+    verticalLineTo(6.6f)
+    horizontalLineTo(9f)
+    close()
+    moveTo(8.7f, 11f)
+    horizontalLineTo(15.3f)
+    moveTo(8.7f, 15f)
+    horizontalLineTo(13.4f)
 }
 
 private val parcelIcon = riderOutlineIcon("Rider.Parcel") {

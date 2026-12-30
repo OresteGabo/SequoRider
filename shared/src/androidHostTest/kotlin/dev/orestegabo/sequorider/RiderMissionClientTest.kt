@@ -100,6 +100,72 @@ class RiderMissionClientTest {
     }
 
     @Test
+    fun changesOnlyTheSignedInRidersOfferPreference() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/rider/missions/availability") { exchange ->
+            assertEquals("PUT", exchange.requestMethod)
+            assertEquals("Bearer rider-fixture", exchange.requestHeaders.getFirst("Authorization"))
+            assertNull(exchange.requestURI.rawQuery)
+            assertEquals(
+                Json.parseToJsonElement("""{"availableForOffers":false}"""),
+                Json.parseToJsonElement(exchange.requestBody.readBytes().decodeToString()),
+            )
+            val response = """{"canTakeNewWork":false,"reason":"SELF_PAUSED","availableForOffers":false,
+                "canChangeAvailability":true}""".encodeToByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        server.start()
+        val client = RiderMissionApiClient("http://127.0.0.1:${server.address.port}", { "rider-fixture" })
+        try {
+            val availability = client.setAvailableForOffers(false)
+            assertFalse(availability.canTakeNewWork)
+            assertEquals(false, availability.availableForOffers)
+            assertTrue(availability.canChangeAvailability)
+            assertEquals(RiderWorkBlockReason.SELF_PAUSED, availability.reason)
+        } finally {
+            client.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun previewsOnlyCoarsePinsFromAnOfferedMissionDetail() = runBlocking {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val state = AtomicReference("OFFERED_TO_COURIER")
+        val response = { """
+            {"id":"offer-map-fixture","deliveryCode":"map-reference","orderId":"order-fixture",
+             "status":"${state.get()}","deliveryMode":"STANDARD","destinationType":"CUSTOMER_ADDRESS",
+             "offerMap":{"pickup":{"latitude":6.231234,"longitude":1.21},"dropoff":{"latitude":6.15,"longitude":1.23}}}
+        """.trimIndent() }
+        server.createContext("/api/rider/missions") { exchange ->
+            val json = response()
+            val body = (if (exchange.requestURI.path.endsWith("/missions")) "[$json]" else json).encodeToByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        val client = RiderMissionApiClient("http://127.0.0.1:${server.address.port}", { "rider-fixture" })
+        try {
+            val offer = client.getMission("offer-map-fixture")
+            val preview = requireNotNull(offer.offerMap)
+            assertNull(preview.pickup)
+            assertEquals(6.15, preview.dropoff?.latitude)
+            assertEquals(1.23, preview.dropoff?.longitude)
+            assertNull(offer.currentStop)
+            assertNull(client.getMission(offer.id, includeRecipientDetails = false).offerMap)
+            assertNull(client.listMissions().single().offerMap)
+            state.set("ACCEPTED_BY_COURIER")
+            assertNull(client.getMission(offer.id).offerMap)
+        } finally {
+            client.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
     fun readsCancellationReceiptForTheAcceptedAttemptAfterAnUncertainWrite() = runBlocking {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val status = AtomicReference("ACCEPTED_BY_COURIER")

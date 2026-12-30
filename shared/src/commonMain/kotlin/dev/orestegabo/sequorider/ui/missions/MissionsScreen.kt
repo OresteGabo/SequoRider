@@ -82,13 +82,16 @@ internal fun MissionsScreen(
     onAcceptMission: (RiderMission) -> Unit,
     onOfferClick: (RiderMission) -> Unit,
     onRouteClick: (RiderMission) -> Unit,
+    onHistory: () -> Unit,
     modifier: Modifier = Modifier,
     localMode: Boolean = false,
     actionStatusText: RiderText? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val visibleMissions = if (accessDenied) emptyList() else missions
-    val offeredMissions = if (isOffline) emptyList() else visibleMissions.filter { it.status == MissionStatus.OFFERED_TO_COURIER }
+    val offeredMissions = visibleMissions.filter {
+        it.status == MissionStatus.OFFERED_TO_COURIER && !isOffline && workAvailability?.canTakeNewWork != false
+    }
     val activeMissions = visibleMissions.filter { it.isInProgress() }
     val activeTab = selectedFilter == MissionFilter.InProgress
     val filteredMissions = if (activeTab) activeMissions else offeredMissions
@@ -139,7 +142,10 @@ internal fun MissionsScreen(
             }
         }
         item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 MissionFilter.entries.forEach { filter ->
                     item {
                         MissionFilterChip(
@@ -152,6 +158,9 @@ internal fun MissionsScreen(
                             onClick = { onFilterSelected(filter) },
                         )
                     }
+                }
+                item {
+                    TextButton(onClick = onHistory) { Text(appText(RiderText.History)) }
                 }
             }
         }

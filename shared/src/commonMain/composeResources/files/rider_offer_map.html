@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="__MAP_LANGUAGE__">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-rider-map-document' https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; worker-src blob:; connect-src https://tiles.openfreemap.org; img-src https://tiles.openfreemap.org data: blob:; base-uri 'none'; form-action 'none'">
+    <!-- MapLibre GL JS 5.7.3, BSD-3-Clause: https://github.com/maplibre/maplibre-gl-js/blob/v5.7.3/LICENSE.txt -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.7.3/maplibre-gl.css"
+          integrity="sha384-gNYNsUmuZqDYiT3gbirWTV5K7rt71RoveS/yXAaU09d4ZUmeDVTD3XoqB6uJAIFR" crossorigin="anonymous">
+    <style>
+        * { box-sizing: border-box; }
+        [hidden] { display: none !important; }
+        html, body, #map { width: 100%; height: 100%; margin: 0; }
+        body { font: 14px system-ui, sans-serif; color: #233730; background: #e9eee8; overflow: hidden; }
+        #status { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center;
+            gap: 8px; padding: 18px; text-align: center; background: #e9eee8; }
+        #status p { margin: 0; }
+        #retry, #reset { font: inherit; color: #164a3a; background: #fff; border: 1px solid #abbab0;
+            min-width: 44px; min-height: 44px; border-radius: 7px; padding: 4px 10px; }
+        #reset { position: absolute; bottom: 32px; right: 9px; font-size: 13px; }
+        .maplibregl-ctrl-group button { width: 38px; height: 38px; }
+        .pin { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 50%; border: 2px solid #fff;
+            background: #205543; color: #fff; font-weight: 700; box-shadow: 0 1px 5px #172e2490; }
+        .pin.dropoff { background: #334866; }
+        .pin.combined { width: 37px; font-size: 11px; }
+        #attribution { position: absolute; inset-inline: 5px; bottom: 4px; display: flex; flex-wrap: wrap;
+            justify-content: flex-end; gap: 0 6px; padding: 2px 4px; border-radius: 3px;
+            background: #ffffffeb; color: #26443a; font-size: 10px; }
+        #attribution a { color: inherit; }
+    </style>
+</head>
+<body>
+    <div id="map" role="region"></div>
+    <div id="status" role="status">
+        <p id="status-message"></p>
+        <button id="retry" type="button" hidden></button>
+    </div>
+    <button id="reset" type="button" hidden></button>
+    <div id="attribution" hidden>
+        <a href="https://openfreemap.org/">OpenFreeMap</a>
+        <a href="https://openmaptiles.org/">© OpenMapTiles</a>
+        <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a>
+    </div>
+    <script nonce="rider-map-document">
+        const french = document.documentElement.lang === 'fr';
+        const copy = french ? {
+            title: 'Carte des zones approximatives', loading: 'Chargement de la carte…',
+            unavailable: 'Carte indisponible. Consultez les zones de la mission.', retry: 'Réessayer',
+            reset: 'Recentrer', pickup: 'Zone de collecte', dropoff: 'Zone de destination',
+            combined: 'Zones de collecte et de destination', zoomIn: 'Zoom avant', zoomOut: 'Zoom arrière'
+        } : {
+            title: 'Approximate areas map', loading: 'Loading map…',
+            unavailable: 'Map unavailable. Check the mission areas below.', retry: 'Try again',
+            reset: 'Recenter', pickup: 'Pickup area', dropoff: 'Destination area',
+            combined: 'Pickup and destination areas', zoomIn: 'Zoom in', zoomOut: 'Zoom out'
+        };
+        const pickup = __PICKUP_POINT__;
+        const dropoff = __DROPOFF_POINT__;
+        const lomé = [1.223, 6.137];
+        const style = 'https://tiles.openfreemap.org/styles/liberty';
+        const mapRegion = document.getElementById('map');
+        const status = document.getElementById('status');
+        const statusMessage = document.getElementById('status-message');
+        const retry = document.getElementById('retry');
+        const reset = document.getElementById('reset');
+        const attribution = document.getElementById('attribution');
+        let map;
+        let loadTimer;
+        let sdkScript;
+
+        mapRegion.setAttribute('aria-label', copy.title);
+        retry.textContent = copy.retry;
+        reset.textContent = copy.reset;
+        retry.addEventListener('click', startMap);
+        reset.addEventListener('click', centerMap);
+
+        function setLoading() {
+            statusMessage.textContent = copy.loading;
+            status.hidden = false;
+            retry.hidden = true;
+            reset.hidden = true;
+            attribution.hidden = true;
+            mapRegion.setAttribute('inert', '');
+            mapRegion.setAttribute('aria-hidden', 'true');
+        }
+
+        function setUnavailable() {
+            clearTimeout(loadTimer);
+            if (sdkScript && !window.maplibregl) sdkScript.remove();
+            if (map) map.remove();
+            map = undefined;
+            statusMessage.textContent = copy.unavailable;
+            retry.hidden = false;
+        }
+
+        function placeMarker(point, label, title, type) {
+            const element = document.createElement('span');
+            element.className = 'pin ' + type;
+            element.textContent = label;
+            element.setAttribute('role', 'img');
+            element.setAttribute('aria-label', title);
+            new maplibregl.Marker({ element }).setLngLat(point).addTo(map);
+        }
+
+        function centerMap() {
+            const coincident = pickup && dropoff && pickup[0] === dropoff[0] && pickup[1] === dropoff[1];
+            if (pickup && dropoff && !coincident) {
+                map.fitBounds(new maplibregl.LngLatBounds(pickup, pickup).extend(dropoff), {
+                    padding: 33, maxZoom: 12.5, duration: 0
+                });
+            } else {
+                map.jumpTo({ center: pickup || dropoff || lomé, zoom: pickup || dropoff ? 12 : 11 });
+            }
+        }
+
+        function initializeMap() {
+            try {
+                map = new maplibregl.Map({
+                    container: mapRegion, style, center: pickup || dropoff || lomé, zoom: 11,
+                    minZoom: 7, maxZoom: 14, attributionControl: false, renderWorldCopies: false,
+                    dragRotate: false, pitchWithRotate: false, touchPitch: false,
+                    locale: { 'NavigationControl.ZoomIn': copy.zoomIn, 'NavigationControl.ZoomOut': copy.zoomOut }
+                });
+                map.touchZoomRotate.disableRotation();
+                map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+                centerMap();
+                if (pickup && dropoff && pickup[0] === dropoff[0] && pickup[1] === dropoff[1]) {
+                    placeMarker(pickup, 'A/B', copy.combined, 'combined');
+                } else {
+                    if (pickup) placeMarker(pickup, 'A', copy.pickup, 'pickup');
+                    if (dropoff) placeMarker(dropoff, 'B', copy.dropoff, 'dropoff');
+                }
+                map.once('load', () => {
+                    clearTimeout(loadTimer);
+                    status.hidden = true;
+                    reset.hidden = false;
+                    attribution.hidden = false;
+                    mapRegion.removeAttribute('inert');
+                    mapRegion.removeAttribute('aria-hidden');
+                });
+            } catch (_) {
+                setUnavailable();
+            }
+        }
+
+        function startMap() {
+            setLoading();
+            loadTimer = setTimeout(setUnavailable, 10000);
+            if (window.maplibregl) {
+                initializeMap();
+                return;
+            }
+            sdkScript = document.createElement('script');
+            sdkScript.src = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.7.3/maplibre-gl.js';
+            sdkScript.integrity = 'sha384-58glfsJ+cxARGnts6etFXqTluJx24YUgVY1WQxNLIfLkwT7yJfBORU1dKLD/YFTG';
+            sdkScript.crossOrigin = 'anonymous';
+            sdkScript.addEventListener('load', initializeMap, { once: true });
+            sdkScript.addEventListener('error', setUnavailable, { once: true });
+            document.head.append(sdkScript);
+        }
+
+        startMap();
+    </script>
+</body>
+</html>

@@ -42,12 +42,19 @@ import dev.orestegabo.sequorider.model.RiderSection
 
 internal enum class RiderBottomBarAppearance {
     Standard,
+    Home,
     Offers,
     ActiveMissions,
-    OfferDetail,
     SectionPill,
     RelayDeposit,
 }
+
+private val primaryRiderSections = listOf(
+    RiderSection.Home,
+    RiderSection.Missions,
+    RiderSection.Payout,
+    RiderSection.Account,
+)
 
 @Composable
 internal fun RiderBottomBar(
@@ -58,6 +65,11 @@ internal fun RiderBottomBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val standard = appearance == RiderBottomBarAppearance.Standard
+    val homeStyle = appearance == RiderBottomBarAppearance.Home
+    val selectedSection = when (currentSection) {
+        RiderSection.ActiveRoute, RiderSection.History -> RiderSection.Missions
+        else -> currentSection
+    }
     val hasIndicator = appearance == RiderBottomBarAppearance.ActiveMissions
     val usesPill = standard || appearance == RiderBottomBarAppearance.Offers || appearance == RiderBottomBarAppearance.SectionPill
     Surface(
@@ -71,14 +83,13 @@ internal fun RiderBottomBar(
                 HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val sections = RiderSection.entries
                 val navPadding = 6.dp
                 val tabPadding = 2.dp
-                val standardLabels = sections.map { it.navigationLabel(compact = false) }
+                val standardLabels = primaryRiderSections.map { it.navigationLabel(compact = false) }
                 val labelStyle = if (standard) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
                 val textMeasurer = rememberTextMeasurer()
                 val labelWidthPx = with(LocalDensity.current) {
-                    ((maxWidth - navPadding * 2) / sections.size - tabPadding * 2).roundToPx()
+                    ((maxWidth - navPadding * 2) / primaryRiderSections.size - tabPadding * 2).roundToPx()
                 }
                 val compactLabels = standardLabels.any { label ->
                     textMeasurer.measure(
@@ -92,12 +103,10 @@ internal fun RiderBottomBar(
                     Modifier.fillMaxWidth().selectableGroup()
                         .padding(horizontal = navPadding, vertical = if (standard) 8.dp else 0.dp),
                 ) {
-                    sections.forEachIndexed { index, section ->
-                        val selected = section == currentSection
+                    primaryRiderSections.forEachIndexed { index, section ->
+                        val selected = section == selectedSection
                         val ink = if (selected) colors.primary else colors.onSurfaceVariant
-                        val title = section.label()
                         val label = if (compactLabels) section.navigationLabel(compact = true) else standardLabels[index]
-                        val spokenLabel = if (compactLabels && label != title) "$label, $title" else title
                         Column(
                             modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                                 .selectable(selected, role = Role.Tab, onClick = { onSectionSelected(section) })
@@ -121,10 +130,11 @@ internal fun RiderBottomBar(
                                 contentColor = ink,
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    val icon = if (selected && !usesPill && section == RiderSection.Missions) {
-                                        riderSolidParcelIcon
-                                    } else {
-                                        section.navigationIcon()
+                                    val icon = when {
+                                        homeStyle && section == RiderSection.Home && selected -> riderSolidHomeIcon
+                                        homeStyle && section == RiderSection.Missions -> riderClipboardIcon
+                                        selected && !usesPill && section == RiderSection.Missions -> riderSolidParcelIcon
+                                        else -> section.navigationIcon()
                                     }
                                     Icon(icon, contentDescription = null, modifier = Modifier.size(if (standard) 22.dp else 24.dp))
                                 }
@@ -132,7 +142,7 @@ internal fun RiderBottomBar(
                             Text(
                                 text = label,
                                 modifier = Modifier.padding(bottom = if (standard) 0.dp else 8.dp)
-                                    .clearAndSetSemantics { contentDescription = spokenLabel },
+                                    .clearAndSetSemantics { contentDescription = standardLabels[index] },
                                 style = labelStyle,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = ink,
@@ -150,6 +160,7 @@ internal fun RiderBottomBar(
 
 @Composable
 internal fun RiderSection.label(): String = when (this) {
+    RiderSection.Home -> appText(RiderText.Home)
     RiderSection.Missions -> appText(RiderText.Missions)
     RiderSection.ActiveRoute -> appText(RiderText.ActiveRoute)
     RiderSection.History -> appText(RiderText.History)
@@ -159,9 +170,10 @@ internal fun RiderSection.label(): String = when (this) {
 
 @Composable
 private fun RiderSection.navigationLabel(compact: Boolean): String = when (this) {
-    RiderSection.Missions -> if (compact) appText(RiderText.NavWork) else label()
+    RiderSection.Home -> label()
+    RiderSection.Missions -> appText(if (compact) RiderText.NavWork else RiderText.NavMissions)
     RiderSection.ActiveRoute -> appText(RiderText.NavRoute)
     RiderSection.History -> appText(if (compact) RiderText.NavLog else RiderText.NavHistory)
-    RiderSection.Payout -> if (compact) appText(RiderText.NavPay) else label()
-    RiderSection.Account -> if (compact) appText(RiderText.NavMe) else label()
+    RiderSection.Payout -> appText(if (compact) RiderText.NavPay else RiderText.NavPayouts)
+    RiderSection.Account -> appText(if (compact) RiderText.NavMe else RiderText.NavProfile)
 }

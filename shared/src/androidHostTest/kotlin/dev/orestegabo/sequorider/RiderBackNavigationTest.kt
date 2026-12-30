@@ -8,14 +8,17 @@ import kotlin.test.assertNull
 
 class RiderBackNavigationTest {
     @Test
-    fun missionsRootLeavesBackToTheAndroidActivity() {
-        assertNull(riderBackDestination(RiderSection.Missions))
+    fun homeIsTheBackStackRoot() {
+        assertNull(riderBackDestination(RiderSection.Home))
+        assertEquals(RiderSection.Home, riderBackDestination(RiderSection.Missions))
+        assertEquals(RiderSection.Home, riderBackDestination(RiderSection.Account))
+        assertEquals(RiderSection.Home, riderBackDestination(RiderSection.Payout))
     }
 
     @Test
-    fun missionDetailAndSecondaryTabsReturnToMissions() {
-        RiderSection.entries.filter { it != RiderSection.Missions }.forEach { section ->
-            assertEquals(RiderSection.Missions, riderBackDestination(section), section.name)
-        }
+    fun routeReturnsToMissionsAndHistoryReturnsToItsOrigin() {
+        assertEquals(RiderSection.Missions, riderBackDestination(RiderSection.ActiveRoute))
+        assertEquals(RiderSection.Home, riderBackDestination(RiderSection.History, RiderSection.Home))
+        assertEquals(RiderSection.Missions, riderBackDestination(RiderSection.History, RiderSection.Missions))
     }
 }

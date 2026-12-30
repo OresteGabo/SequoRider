@@ -1,6 +1,9 @@
 package dev.orestegabo.sequorider.model
 
+import kotlin.time.Clock
+
 enum class RiderSection {
+    Home,
     Missions,
     ActiveRoute,
     History,
@@ -144,10 +147,15 @@ data class RiderMission(
     val relayParcelReference: String? = null,
     val consolidationReceipt: RiderConsolidationReceipt? = null,
     val incident: RiderIncident? = null,
+    val offerMap: RiderOfferMapPreview? = null,
 ) {
     val displayReference: String get() = publicReference?.takeIf(String::isNotBlank) ?: code
     val displayOrderReference: String get() = orderReference?.takeIf(String::isNotBlank) ?: orderId
 }
+
+data class RiderOfferMapPoint(val latitude: Double, val longitude: Double)
+
+data class RiderOfferMapPreview(val pickup: RiderOfferMapPoint?, val dropoff: RiderOfferMapPoint?)
 
 internal fun RiderMission.payEstimateCfa(): Int? =
     expectedPayoutCfa?.takeIf { it >= 0 && assignmentWorkforceType.riderPayWorkforce() != RiderPayWorkforce.Salaried }
@@ -198,9 +206,12 @@ data class RouteStop(
 data class RiderWorkAvailability(
     val canTakeNewWork: Boolean,
     val reason: RiderWorkBlockReason?,
+    val availableForOffers: Boolean? = null,
+    val canChangeAvailability: Boolean = false,
 )
 
 enum class RiderWorkBlockReason {
+    SELF_PAUSED,
     ACCOUNT_UNAVAILABLE,
     PAUSED,
     WORKFORCE_UNSET,
@@ -330,6 +341,8 @@ data class RiderNotificationPreference(
 fun Int.formatCfa(): String = "$this FCFA"
 
 object DemoRiderData {
+    private val demoCompletionTime = Clock.System.now().toString()
+
     val profile = RiderProfile(
         riderId = "demo-rider",
         displayName = "Afi Mensah",
@@ -364,7 +377,11 @@ object DemoRiderData {
             customerDeliveryFeeCfa = 400,
             shortfallCfa = 250,
             slaLabel = "Hot food priority",
-            customerDeliveryNote = "Call from the gate before handoff.",
+            offerAttempt = 1,
+            offerMap = RiderOfferMapPreview(
+                pickup = RiderOfferMapPoint(6.23, 1.21),
+                dropoff = RiderOfferMapPoint(6.15, 1.23),
+            ),
         ),
         RiderMission(
             id = "mission-1002",
@@ -414,7 +431,7 @@ object DemoRiderData {
             customerDeliveryFeeCfa = 500,
             shortfallCfa = 0,
             slaLabel = "Completed",
-            deliveredAt = "local-demo",
+            deliveredAt = demoCompletionTime,
             createdAt = "local-demo",
             updatedAt = "local-demo",
         ),
@@ -519,7 +536,9 @@ object DemoRiderData {
             status = PayoutEntryStatus.AVAILABLE,
             payableToRider = true,
             description = "Completed customer delivery.",
-            createdAt = "local-demo",
+            createdAt = demoCompletionTime,
+            account = "CourierPayable",
+            direction = "Credit",
         ),
         PayoutHistoryItem(
             id = "demo-payout-2",

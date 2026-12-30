@@ -18,15 +18,7 @@ internal actual fun rememberRiderRouteExternalActions(): RiderRouteExternalActio
     val context = LocalContext.current
     return remember(context) {
         RiderRouteExternalActions(
-            openDirections = { target ->
-                val location = target.pin?.let { pin ->
-                    val latitude = BigDecimal.valueOf(pin.latitude).toPlainString()
-                    val longitude = BigDecimal.valueOf(pin.longitude).toPlainString()
-                    "$latitude,$longitude"
-                }
-                val uri = Uri.parse("geo:${location ?: "0,0"}?q=${Uri.encode(location ?: target.query)}")
-                context.openExternalActivity(Intent(Intent.ACTION_VIEW, uri))
-            },
+            openDirections = { target -> context.openDirections(target) },
             copyLocation = { location ->
                 val clip = ClipData.newPlainText(null, location)
                 clip.description.extras = PersistableBundle().apply {
@@ -39,6 +31,18 @@ internal actual fun rememberRiderRouteExternalActions(): RiderRouteExternalActio
             },
         )
     }
+}
+
+private fun Context.openDirections(target: RiderDirectionsTarget): Boolean {
+    target.pin?.let { pin ->
+        val latitude = BigDecimal.valueOf(pin.latitude).toPlainString()
+        val longitude = BigDecimal.valueOf(pin.longitude).toPlainString()
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$latitude,$longitude&mode=d"))
+            .setPackage("com.google.android.apps.maps")
+        if (openExternalActivity(intent)) return true
+    }
+    val directions = target.googleMapsDirectionsUrl() ?: return false
+    return openExternalActivity(Intent(Intent.ACTION_VIEW, Uri.parse(directions)))
 }
 
 private fun Context.openExternalActivity(intent: Intent): Boolean = try {

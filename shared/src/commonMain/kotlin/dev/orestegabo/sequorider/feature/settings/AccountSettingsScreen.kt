@@ -332,7 +332,7 @@ private fun RiderProfileCard(name: String, reference: String, availability: Stri
 }
 
 @Composable
-private fun RiderSupportDialog(onClose: () -> Unit) {
+internal fun RiderSupportDialog(onClose: () -> Unit) {
     val uriHandler = LocalUriHandler.current
     var openFailed by remember { mutableStateOf(false) }
     AlertDialog(

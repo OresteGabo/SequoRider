@@ -1,5 +1,6 @@
 package dev.orestegabo.sequorider.ui.missions
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,16 +12,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,7 +70,7 @@ internal fun MissionOfferCard(
             Modifier.fillMaxWidth().padding(SequoDesign.CardPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OfferHeading(mission, detail = false)
+            OfferHeading(mission)
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
                     val showThumbnail = maxWidth >= 245.dp * LocalDensity.current.fontScale
@@ -115,6 +119,18 @@ internal fun MissionOfferScreen(
 ) {
     val declined = statusMessage == RiderText.OfferDeclined
     val availableOffer = mission?.takeIf { !isLoading && it.status == MissionStatus.OFFERED_TO_COURIER && statusMessage == null }
+    if (availableOffer != null) {
+        AvailableMissionOffer(
+            mission = availableOffer,
+            actionInProgress = actionInProgress,
+            actionErrorText = actionErrorText,
+            onAccept = { onAccept(availableOffer) },
+            onDecline = { onDecline(availableOffer) },
+            onRefresh = onRefresh,
+            modifier = modifier,
+        )
+        return
+    }
     val retryRead = statusMessage == RiderText.OfflineMissions || statusMessage == RiderText.OfferLoadUnavailable ||
         statusMessage == RiderText.MissionReadDenied
     val colors = MaterialTheme.colorScheme
@@ -159,7 +175,7 @@ internal fun MissionOfferScreen(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
-            } else if (availableOffer == null) {
+            } else {
                 item {
                     RiderEmptyState(
                         icon = RiderSection.Missions.navigationIcon(),
@@ -168,61 +184,196 @@ internal fun MissionOfferScreen(
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
-            } else item {
-                MissionCardSurface {
-                    Column(
-                        Modifier.fillMaxWidth().padding(SequoDesign.CardPadding),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        OfferHeading(availableOffer, detail = true)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            RiderMissionMap(RiderMissionMapVariant.Detail)
-                            Text(
-                                appText(RiderText.MissionMapIllustration),
-                                modifier = Modifier.align(Alignment.End),
-                                color = colors.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvailableMissionOffer(
+    mission: RiderMission,
+    actionInProgress: Boolean,
+    actionErrorText: RiderText?,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+    onRefresh: () -> Unit,
+    modifier: Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val pay = mission.payEstimateCfa()
+    val salaried = mission.assignmentWorkforceType.riderPayWorkforce() == RiderPayWorkforce.Salaried
+    val pickup = mission.offerMap?.pickup
+    val dropoff = mission.offerMap?.dropoff
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val mapHeight = (maxHeight * 0.41f).coerceAtMost(340.dp)
+        Column {
+            RiderOfferStreetMap(
+                pickup = pickup,
+                dropoff = dropoff,
+                height = mapHeight,
+            )
+            Surface(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = colors.surface,
+                shadowElevation = 3.dp,
+            ) {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    appText(RiderText.OfferAvailable),
+                                    color = missionAccent(),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    mission.displayReference,
+                                    color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text(
+                                    appText(if (pickup == null && dropoff == null) RiderText.OfferMapNoAreas else RiderText.OfferMapAreas),
+                                    color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            TextButton(
+                                onClick = onRefresh,
+                                enabled = !actionInProgress,
+                                colors = ButtonDefaults.textButtonColors(contentColor = missionAccent()),
+                            ) {
+                                Icon(RiderSettingsIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Text(appText(RiderText.Refresh), modifier = Modifier.padding(start = 6.dp))
+                            }
                         }
-                        OfferStops(availableOffer, detail = true)
-                        OfferMetrics(availableOffer)
+                    }
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(15.dp),
+                            color = colors.surfaceContainerLow,
+                            border = BorderStroke(1.dp, colors.outlineVariant),
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(13.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (pay != null || salaried) {
+                                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        if (pay != null) {
+                                            Text(
+                                                appText(RiderText.OfferEstimatedPay),
+                                                color = colors.onSurfaceVariant,
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                            Text(
+                                                pay.formatMissionPay(),
+                                                color = missionAccent(),
+                                                style = MaterialTheme.typography.headlineMedium,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        } else {
+                                            Text(appText(RiderText.WorkforceSalaried), style = MaterialTheme.typography.titleMedium)
+                                        }
+                                    }
+                                    HorizontalDivider(color = colors.outlineVariant)
+                                }
+                                OfferMetrics(mission)
+                            }
+                        }
+                    }
+                    item {
+                        OfferStops(mission, detail = true)
                     }
                 }
             }
+            OfferActions(
+                canDecline = mission.offerAttempt != null,
+                pay = pay,
+                actionInProgress = actionInProgress,
+                actionErrorText = actionErrorText,
+                onAccept = onAccept,
+                onDecline = onDecline,
+            )
         }
-        if (availableOffer != null) {
-            Surface(color = colors.surface) {
-                Column {
-                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.65f))
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 13.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val feedback = if (actionInProgress) RiderText.MissionActionInProgress else actionErrorText
-                        if (feedback != null) {
-                            Text(
-                                appText(feedback),
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (actionInProgress) colors.onSurfaceVariant else colors.error,
-                            )
+    }
+}
+
+@Composable
+private fun OfferActions(
+    canDecline: Boolean,
+    pay: Int?,
+    actionInProgress: Boolean,
+    actionErrorText: RiderText?,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(11.dp)
+    val feedback = if (actionInProgress) RiderText.MissionActionInProgress else actionErrorText
+    val accept: @Composable (Modifier) -> Unit = { buttonModifier ->
+        Button(
+            onClick = onAccept,
+            enabled = !actionInProgress,
+            modifier = buttonModifier.heightIn(min = SequoDesign.ControlHeight),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = missionAccent(), contentColor = colors.onPrimary),
+        ) {
+            val label = if (pay == null) appText(RiderText.AcceptMission)
+                else appText(RiderText.OfferAcceptWithPay).replace("{amount}", pay.formatMissionPay())
+            Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        }
+    }
+    val decline: @Composable (Modifier) -> Unit = { buttonModifier ->
+        OutlinedButton(
+            onClick = onDecline,
+            enabled = !actionInProgress,
+            modifier = buttonModifier.heightIn(min = SequoDesign.ControlHeight),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = colors.errorContainer.copy(alpha = 0.65f),
+                contentColor = colors.onErrorContainer,
+            ),
+            border = BorderStroke(1.dp, colors.error.copy(alpha = 0.2f)),
+        ) {
+            Text(appText(RiderText.DeclineOffer), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        }
+    }
+    Surface(color = colors.surface) {
+        Column {
+            HorizontalDivider(color = colors.outlineVariant)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = SequoDesign.ScreenGutter, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (feedback != null) {
+                    Text(
+                        appText(feedback),
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (actionInProgress) colors.onSurfaceVariant else colors.error,
+                    )
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (canDecline && maxWidth >= 280.dp * LocalDensity.current.fontScale) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            decline(Modifier.weight(1f))
+                            accept(Modifier.weight(1.7f))
                         }
-                        MissionActionButton(
-                            RiderText.AcceptMission,
-                            onClick = { onAccept(availableOffer) },
-                            enabled = !actionInProgress,
-                            modifier = Modifier.fillMaxWidth(),
-                            icon = RiderMissionIcons.Check,
-                        )
-                        if (availableOffer.offerAttempt != null) {
-                            MissionActionButton(
-                                RiderText.DeclineOffer,
-                                onClick = { onDecline(availableOffer) },
-                                enabled = !actionInProgress,
-                                modifier = Modifier.fillMaxWidth(),
-                                outlined = true,
-                                icon = RiderSettingsIcons.Close,
-                            )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            accept(Modifier.fillMaxWidth())
+                            if (canDecline) decline(Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -232,23 +383,18 @@ internal fun MissionOfferScreen(
 }
 
 @Composable
-private fun OfferHeading(mission: RiderMission, detail: Boolean) {
+private fun OfferHeading(mission: RiderMission) {
     val colors = MaterialTheme.colorScheme
     val pay = mission.payEstimateCfa()
     val salaried = mission.assignmentWorkforceType.riderPayWorkforce() == RiderPayWorkforce.Salaried
     val reference: @Composable () -> Unit = {
-        val style = MaterialTheme.typography.titleSmall
-        if (detail) {
-            Text(mission.displayReference, style = style, fontWeight = FontWeight.Bold)
-        } else {
-            Surface(shape = RoundedCornerShape(8.dp), color = colors.surfaceContainer) {
-                Text(
-                    mission.displayReference,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    style = style,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+        Surface(shape = RoundedCornerShape(8.dp), color = colors.surfaceContainer) {
+            Text(
+                mission.displayReference,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
         }
     }
     val estimate: @Composable (Boolean) -> Unit = { alignEnd ->
@@ -260,7 +406,7 @@ private fun OfferHeading(mission: RiderMission, detail: Boolean) {
             if (pay != null) {
                 Text(
                     pay.formatMissionPay(),
-                    color = if (detail) missionAccent() else colors.onSurface,
+                    color = colors.onSurface,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     textAlign = alignment,
@@ -299,7 +445,7 @@ private fun OfferStops(mission: RiderMission, detail: Boolean, modifier: Modifie
     Column(modifier) {
         OfferStop(RiderText.OfferPickup, pickup.ifBlank { unknown }, detail, first = true)
         OfferStop(
-            if (detail) RiderText.MissionDestination else RiderText.OfferDestinationArea,
+            RiderText.OfferDestinationArea,
             missionPlaceText(mission.dropoffArea).ifBlank { unknown },
             detail,
             first = false,
@@ -408,5 +554,5 @@ private fun OfferMetrics(mission: RiderMission) {
         },
         MissionMetric(RiderText.MissionType, type, RiderMissionIcons.Bolt),
     )
-    MissionMetrics(metrics, tiles = true)
+    MissionMetrics(metrics, tiles = false)
 }

@@ -14,20 +14,23 @@ import kotlin.coroutines.resume
 internal actual fun rememberRiderRouteExternalActions(): RiderRouteExternalActions = remember {
     val application = UIApplication.sharedApplication
     RiderRouteExternalActions(
-        openDirections = { target -> application.openInstalledApp(target.appleMapsUrl()) },
+        openDirections = { target ->
+            // Google publishes driving directions coverage for Togo, where Sequo Rider operates.
+            application.openInstalledApp(target.googleMapsDirectionsUrl()?.let { NSURL.URLWithString(it) }) ||
+                application.openInstalledApp(target.appleMapsUrl())
+        },
         copyLocation = { location -> UIPasteboard.generalPasteboard.string = location },
         call = { number -> application.openInstalledApp(NSURL.URLWithString("tel:$number")) },
     )
 }
 
 private fun RiderDirectionsTarget.appleMapsUrl(): NSURL? {
-    val destination = pin?.let { "${it.latitude},${it.longitude}" } ?: query.trim()
-    if (destination.isEmpty()) return null
+    val mapDestination = destination ?: return null
     return NSURLComponents().apply {
         scheme = "maps"
         host = ""
         queryItems = listOf(
-            NSURLQueryItem(name = "daddr", value = destination),
+            NSURLQueryItem(name = "daddr", value = mapDestination),
             NSURLQueryItem(name = "dirflg", value = "d"),
         )
         percentEncodedQuery = percentEncodedQuery?.replace("+", "%2B")
