@@ -27,6 +27,7 @@ import dev.orestegabo.sequorider.model.RiderWorkBlockReason
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.platform.RiderMapPin
 import dev.orestegabo.sequorider.ui.route.directionsTarget
+import dev.orestegabo.sequorider.ui.route.navigationStop
 import java.net.InetSocketAddress
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
@@ -321,7 +322,10 @@ class RiderMissionClientTest {
             assertEquals("Fixture destination, Tokoin, Lomé", route.dropoffStop.area)
             assertEquals("Fixture destination", route.customerDeliveryNote)
             assertEquals("+22890000000", route.currentStop?.contactPhone)
-            assertEquals(RiderMapPin(6.1, 1.2), route.currentStop?.directionsTarget()?.pin)
+            assertEquals(RiderMapPin(6.1, 1.2), route.navigationStop()?.directionsTarget()?.pin)
+            assertNull(route.copy(courierId = null).navigationStop())
+            assertNull(route.copy(status = MissionStatus.PROBLEM_REPORTED).navigationStop())
+            assertNull(route.copy(status = MissionStatus.DELIVERED_TO_CUSTOMER).navigationStop())
             assertNull(client.getMission(active.id, includeRecipientDetails = false).currentStop)
 
             for (status in listOf("OFFERED_TO_COURIER", "PROBLEM_REPORTED", "DELIVERED_TO_CUSTOMER")) {

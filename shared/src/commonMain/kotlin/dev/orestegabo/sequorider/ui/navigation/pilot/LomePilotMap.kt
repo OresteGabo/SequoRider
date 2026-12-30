@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,8 +56,8 @@ import kotlin.math.tan
 @Composable
 internal fun LomePilotMap(
     bundle: LomePilotBundle,
-    pickup: ScooterRoutePoint,
-    dropoff: ScooterRoutePoint,
+    pickup: ScooterRoutePoint?,
+    dropoff: ScooterRoutePoint?,
     planned: List<ScooterRoutePoint>,
     live: List<ScooterRoutePoint>,
     fix: RiderPilotFix?,
@@ -67,27 +69,42 @@ internal fun LomePilotMap(
     val uriHandler = LocalUriHandler.current
     val projection = remember(bundle) { LomeProjection(bundle) }
     val geometry = remember(bundle) { PilotMapPaths(projection, bundle) }
-    val pickupPoint = projection.project(pickup)
-    val dropoffPoint = projection.project(dropoff)
-    val fitted = remember(bundle, pickup, dropoff) { projection.fit(pickupPoint, dropoffPoint) }
+    val pickupPoint = remember(projection, pickup) { pickup?.let(projection::project) }
+    val dropoffPoint = remember(projection, dropoff) { dropoff?.let(projection::project) }
+    val singleTarget = if (pickupPoint != null && dropoffPoint != null) null else pickupPoint ?: dropoffPoint
+    val fitted = remember(projection, pickupPoint, dropoffPoint) {
+        when {
+            pickupPoint != null && dropoffPoint != null -> projection.fit(pickupPoint, dropoffPoint)
+            singleTarget != null -> PilotMapCamera(singleTarget, 14f)
+            else -> PilotMapCamera(projection.project(bundle.center), 1f)
+        }
+    }
     var camera by remember(fitted) { mutableStateOf(fitted) }
     val plannedPath = remember(projection, planned) { projection.path(planned) }
     val livePath = remember(projection, live) { projection.path(live) }
     val gpsPoint = fix?.let { ScooterRoutePoint(it.latitude, it.longitude) }?.takeIf(bundle::contains)
+    LaunchedEffect(fitted, gpsPoint != null) {
+        if (singleTarget != null && gpsPoint != null && camera == fitted) {
+            camera = projection.fit(singleTarget, projection.project(gpsPoint))
+        }
+    }
     val currentSelector by rememberUpdatedState(onSelectPoint)
-    val mapDescription = pilotText("Lomé street map", "Carte des rues de Lomé")
+    val mapDescription = if (singleTarget != null) {
+        pilotText("Offline map of Lomé with the saved stop", "Carte hors ligne de Lomé avec le point enregistré")
+    } else pilotText("Lomé street map", "Carte des rues de Lomé")
     val gestures = Modifier
         .pointerInput(projection) {
             detectTransformGestures { centroid, pan, zoomChange, _ ->
                 val dimensions = Size(size.width.toFloat(), size.height.toFloat())
                 val scale = projection.scale(dimensions, camera.zoom)
+                if (scale <= 0f) return@detectTransformGestures
                 val zoom = (camera.zoom * zoomChange).coerceIn(1f, 35f)
                 val anchor = camera.center + (centroid - dimensions.midpoint) / scale
                 val center = anchor - (centroid + pan - dimensions.midpoint) / projection.scale(dimensions, zoom)
                 camera = PilotMapCamera(projection.clampCenter(center), zoom)
             }
         }
-        .pointerInput(projection, onSelectPoint != null) {
+        .then(if (onSelectPoint == null) Modifier else Modifier.pointerInput(projection) {
             detectTapGestures { tap ->
                 val dimensions = Size(size.width.toFloat(), size.height.toFloat())
                 if (size.width > 0 && size.height > 0) {
@@ -95,8 +112,8 @@ internal fun LomePilotMap(
                     if (bundle.contains(point)) currentSelector?.invoke(point)
                 }
             }
-        }
-    Box(modifier.clip(RoundedCornerShape(14.dp)).background(palette.ground)) {
+        })
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(14.dp)).background(palette.ground)) {
         Canvas(
             Modifier.fillMaxSize().then(gestures).semantics { contentDescription = mapDescription },
         ) {
@@ -127,8 +144,10 @@ internal fun LomePilotMap(
                 }
                 if (live.isNotEmpty()) drawRoute(livePath, palette.route, 5.dp.toPx() / scale)
             }
-            drawPin(screen(pickupPoint), palette.pickup, 8.dp.toPx())
-            drawPin(screen(dropoffPoint), palette.dropoff, 8.dp.toPx())
+            if (singleTarget == null) {
+                pickupPoint?.let { drawPin(screen(it), palette.pickup, 8.dp.toPx()) }
+                dropoffPoint?.let { drawPin(screen(it), palette.dropoff, 8.dp.toPx()) }
+            }
             if (gpsPoint != null) {
                 val position = screen(projection.project(gpsPoint))
                 fix.accuracyMeters?.takeIf { it.isFinite() && it > 0f }?.let { accuracy ->
@@ -137,11 +156,11 @@ internal fun LomePilotMap(
                 }
                 drawPin(position, palette.gps, 7.dp.toPx())
             }
+            if (singleTarget != null) {
+                drawPin(screen(singleTarget), if (pickupPoint != null) palette.pickup else palette.dropoff, 8.dp.toPx())
+            }
         }
-        Column(
-            modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        val controls: @Composable () -> Unit = {
             MapControl("+", pilotText("Zoom in", "Zoom avant")) {
                 camera = camera.copy(zoom = (camera.zoom * 1.5f).coerceAtMost(35f))
             }
@@ -149,8 +168,18 @@ internal fun LomePilotMap(
                 camera = camera.copy(zoom = (camera.zoom / 1.5f).coerceAtLeast(1f))
             }
             MapControl("◎", pilotText("Recenter map", "Recentrer la carte")) {
-                camera = gpsPoint?.let { PilotMapCamera(projection.project(it), camera.zoom) } ?: fitted
+                camera = gpsPoint?.let { point ->
+                    val riderPoint = projection.project(point)
+                    if (singleTarget != null) projection.fit(singleTarget, riderPoint)
+                    else PilotMapCamera(riderPoint, camera.zoom)
+                } ?: fitted
             }
+        }
+        val controlsModifier = Modifier.align(Alignment.TopEnd).padding(10.dp)
+        if (maxHeight < 170.dp) {
+            Row(controlsModifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) { controls() }
+        } else {
+            Column(controlsModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) { controls() }
         }
         Surface(
             onClick = { runCatching { uriHandler.openUri("https://www.openstreetmap.org/copyright") } },

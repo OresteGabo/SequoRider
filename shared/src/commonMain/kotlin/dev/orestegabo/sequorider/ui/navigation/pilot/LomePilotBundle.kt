@@ -1,8 +1,14 @@
 package dev.orestegabo.sequorider.ui.navigation.pilot
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.produceState
 import dev.orestegabo.sequorider.core.navigation.OfflineScooterRouter
 import dev.orestegabo.sequorider.core.navigation.ScooterRouteBounds
 import dev.orestegabo.sequorider.core.navigation.ScooterRoutePoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -11,6 +17,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import sequorider.shared.generated.resources.Res
 
 internal data class LomePilotPin(val label: String, val point: ScooterRoutePoint)
 
@@ -28,6 +36,20 @@ internal data class LomePilotBundle(
 ) {
     fun contains(point: ScooterRoutePoint): Boolean =
         point.latitude in bounds.south..bounds.north && point.longitude in bounds.west..bounds.east
+}
+
+@OptIn(ExperimentalResourceApi::class)
+@Composable
+internal fun rememberLomePilotBundle(loadAttempt: Int): State<Result<LomePilotBundle>?> = produceState<Result<LomePilotBundle>?>(null, loadAttempt) {
+    value = null
+    value = try {
+        val source = Res.readBytes("files/lome_scooter_pilot.json")
+        Result.success(withContext(Dispatchers.Default) { parseLomePilotBundle(source.decodeToString()) })
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        Result.failure(failure)
+    }
 }
 
 private val pilotJson = Json { ignoreUnknownKeys = true }

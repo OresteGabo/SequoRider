@@ -168,6 +168,17 @@ internal object RiderMissionIcons {
         moveTo(9f, 3f); verticalLineTo(18f)
         moveTo(15f, 6f); verticalLineTo(21f)
     }
+    val Phone = missionIcon("Phone") {
+        moveTo(7f, 4f); lineTo(10f, 8f); lineTo(8f, 10f)
+        quadTo(10.5f, 14f, 14f, 16f); lineTo(16f, 14f); lineTo(20f, 17f)
+        quadTo(19.5f, 20.5f, 17f, 20.5f); curveTo(11f, 20.5f, 3.5f, 13f, 3.5f, 7f)
+        quadTo(3.5f, 4.5f, 7f, 4f); close()
+    }
+    val Message = missionIcon("Message") {
+        moveTo(6f, 4f); horizontalLineTo(18f); quadTo(20f, 4f, 20f, 6f)
+        verticalLineTo(14f); quadTo(20f, 16f, 18f, 16f); horizontalLineTo(9f)
+        lineTo(4f, 20f); verticalLineTo(6f); quadTo(4f, 4f, 6f, 4f); close()
+    }
     val Copy = missionIcon("Copy") {
         moveTo(7f, 16f); horizontalLineTo(5f); quadTo(3f, 16f, 3f, 14f)
         verticalLineTo(5f); quadTo(3f, 3f, 5f, 3f); horizontalLineTo(14f); quadTo(16f, 3f, 16f, 5f)

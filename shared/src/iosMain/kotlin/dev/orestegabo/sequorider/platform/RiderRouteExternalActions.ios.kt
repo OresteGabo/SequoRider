@@ -21,6 +21,7 @@ internal actual fun rememberRiderRouteExternalActions(): RiderRouteExternalActio
         },
         copyLocation = { location -> UIPasteboard.generalPasteboard.string = location },
         call = { number -> application.openInstalledApp(NSURL.URLWithString("tel:$number")) },
+        composeMessage = { number -> application.openInstalledApp(NSURL.URLWithString("sms:$number")) },
     )
 }
 

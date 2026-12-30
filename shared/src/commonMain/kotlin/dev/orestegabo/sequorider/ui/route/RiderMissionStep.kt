@@ -4,6 +4,7 @@ import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.model.RiderStopLocation
 
 internal enum class RiderMissionStep(val title: RiderText?) {
     Pickup(RiderText.NextPickup),
@@ -22,6 +23,12 @@ internal fun riderMissionStep(status: MissionStatus?, destination: MissionDestin
         null -> RiderMissionStep.ReadOnly
     }
     else -> RiderMissionStep.ReadOnly
+}
+
+internal fun RiderMission.navigationStop(): RiderStopLocation? {
+    if (courierId.isNullOrBlank() || incident?.awaitingOperations == true) return null
+    if (riderMissionStep(status, destinationType) == RiderMissionStep.ReadOnly) return null
+    return currentStop
 }
 
 internal fun RiderMission.currentStepPlace(step: RiderMissionStep): List<String>? {

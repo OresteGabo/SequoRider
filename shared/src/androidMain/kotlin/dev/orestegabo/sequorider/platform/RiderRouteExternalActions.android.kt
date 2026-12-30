@@ -29,6 +29,9 @@ internal actual fun rememberRiderRouteExternalActions(): RiderRouteExternalActio
             call = { number ->
                 context.openExternalActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
             },
+            composeMessage = { number ->
+                context.openExternalActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)))
+            },
         )
     }
 }

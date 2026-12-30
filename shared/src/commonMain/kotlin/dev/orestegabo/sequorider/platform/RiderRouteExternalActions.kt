@@ -26,6 +26,7 @@ internal class RiderRouteExternalActions(
     val openDirections: suspend (RiderDirectionsTarget) -> Boolean,
     val copyLocation: (String) -> Unit,
     val call: suspend (String) -> Boolean,
+    val composeMessage: suspend (String) -> Boolean,
 )
 
 @Composable

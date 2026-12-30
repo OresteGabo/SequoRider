@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,29 +46,15 @@ import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.platform.RiderPilotLocation
 import dev.orestegabo.sequorider.platform.RiderPilotLocationStatus
 import dev.orestegabo.sequorider.platform.rememberRiderPilotLocation
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.jetbrains.compose.resources.ExperimentalResourceApi
-import sequorider.shared.generated.resources.Res
 import kotlin.math.max
 import kotlin.math.roundToLong
 
-@OptIn(ExperimentalResourceApi::class)
 @Composable
 internal fun RiderOfflinePilotScreen(onClose: () -> Unit, backToHome: Boolean, modifier: Modifier = Modifier) {
     var loadAttempt by remember { mutableStateOf(0) }
-    val loaded by produceState<Result<LomePilotBundle>?>(null, loadAttempt) {
-        value = null
-        value = try {
-            val source = Res.readBytes("files/lome_scooter_pilot.json")
-            Result.success(withContext(Dispatchers.Default) { parseLomePilotBundle(source.decodeToString()) })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Result.failure(error)
-        }
-    }
+    val loaded by rememberLomePilotBundle(loadAttempt)
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(
@@ -428,7 +413,7 @@ private enum class PilotStop {
 }
 
 @Composable
-private fun RiderPilotLocationStatus.pilotLabel(): String = when (this) {
+internal fun RiderPilotLocationStatus.pilotLabel(): String = when (this) {
     RiderPilotLocationStatus.Idle -> pilotText("Bundled map · GPS starts on request", "Carte intégrée · GPS sur demande")
     RiderPilotLocationStatus.RequestingPermission -> pilotText("Waiting for location permission…", "En attente de l’autorisation de localisation…")
     RiderPilotLocationStatus.PermissionDenied -> pilotText("Allow location to follow your position.", "Autorisez la localisation pour suivre votre position.")
@@ -440,7 +425,7 @@ private fun RiderPilotLocationStatus.pilotLabel(): String = when (this) {
 }
 
 @Composable
-private fun ScooterRouteFailure.pilotMessage(): String = when (this) {
+internal fun ScooterRouteFailure.pilotMessage(): String = when (this) {
     ScooterRouteFailure.InvalidPosition -> pilotText("Check the pin coordinates.", "Vérifiez les coordonnées du repère.")
     ScooterRouteFailure.CoarsePosition, ScooterRouteFailure.InaccuratePosition ->
         pilotText("A precise location is needed to route from here.", "Une position précise est nécessaire pour partir d’ici.")

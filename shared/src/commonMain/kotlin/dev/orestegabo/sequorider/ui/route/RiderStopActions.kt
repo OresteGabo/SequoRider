@@ -45,87 +45,98 @@ import kotlinx.coroutines.launch
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 internal fun RiderStopActions(mission: RiderMission, step: RiderMissionStep, enabled: Boolean, outlined: Boolean = false) {
-    val stop = mission.currentStop.takeUnless { mission.courierId.isNullOrBlank() }
+    val stop = mission.navigationStop()
+    val homeDelivery = step == RiderMissionStep.HomeDelivery
     val operatorPickup = step == RiderMissionStep.Pickup && mission.operatorPickupRequired
     val outlineShape = when {
-        !outlined -> null
-        operatorPickup || step == RiderMissionStep.RelayDeposit -> RoundedCornerShape(9.dp)
-        else -> CircleShape
+        homeDelivery || (outlined && (operatorPickup || step == RiderMissionStep.RelayDeposit)) -> RoundedCornerShape(9.dp)
+        outlined -> CircleShape
+        else -> null
     }
     val directions = stop?.directionsTarget()
     val phone = stop?.contactPhone?.dialableRiderNumber()
-    val contactLabel = when (step) {
-        RiderMissionStep.Pickup -> RiderText.RouteCallPickup
-        RiderMissionStep.HomeDelivery -> RiderText.RouteCallRecipient
-        else -> null
-    }
+    val canCall = phone != null && (homeDelivery || step == RiderMissionStep.Pickup)
     val external = rememberRiderRouteExternalActions()
     val scope = rememberCoroutineScope()
     var status by remember(mission.id, step, stop) { mutableStateOf<RiderText?>(null) }
     var launching by remember(mission.id, step, stop) { mutableStateOf(false) }
+    val canLaunch = enabled && !launching
+
+    fun launch(action: suspend () -> Boolean, failure: RiderText) {
+        launching = true
+        scope.launch {
+            try {
+                status = if (action()) null else failure
+            } finally {
+                launching = false
+            }
+        }
+    }
+
+    val copyLabel = if (directions?.query.isNullOrBlank()) RiderText.RouteCopyPin else RiderText.RouteCopyAddress
+    fun copyLocation(target: RiderDirectionsTarget) {
+        val hasAddress = target.query.isNotBlank()
+        external.copyLocation(if (hasAddress) target.query else target.pin?.coordinates.orEmpty())
+        status = if (hasAddress) RiderText.RouteAddressCopied else RiderText.RoutePinCopied
+    }
 
     if (directions == null) {
         Text(appText(RiderText.RoutePlaceUnavailable), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (phone == null) Text(appText(RiderText.RouteLocationHelp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!canCall) Text(appText(RiderText.RouteLocationHelp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    if (directions != null || (phone != null && contactLabel != null)) {
+    if (directions != null || canCall) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val wide = maxWidth >= 260.dp * LocalDensity.current.fontScale
+            val wide = maxWidth >= (if (homeDelivery) 290.dp else 260.dp) * LocalDensity.current.fontScale
+            val maxItems = when {
+                homeDelivery -> if (wide) 3 else 1
+                outlined -> if (wide) 2 else 1
+                else -> Int.MAX_VALUE
+            }
             FlowRow(
                 Modifier.fillMaxWidth(),
-                maxItemsInEachRow = if (!outlined) Int.MAX_VALUE else if (wide) 2 else 1,
-                horizontalArrangement = Arrangement.spacedBy(if (outlined) 8.dp else 4.dp),
+                maxItemsInEachRow = maxItems,
+                horizontalArrangement = Arrangement.spacedBy(if (outlineShape != null) 8.dp else 4.dp),
             ) {
-                if (directions != null) {
-                    val hasAddress = directions.query.isNotBlank()
-                    val copyText = if (hasAddress) directions.query else directions.pin?.coordinates.orEmpty()
-                    val buttonModifier = when {
-                        !outlined -> Modifier
-                        wide -> Modifier.weight(1f)
-                        else -> Modifier.fillMaxWidth()
+                val buttonModifier = when {
+                    outlineShape == null -> Modifier
+                    wide -> Modifier.weight(1f)
+                    else -> Modifier.fillMaxWidth()
+                }
+                if (homeDelivery && phone != null) {
+                    StopActionButton(RiderText.RouteCallRecipient, RiderMissionIcons.Phone, canLaunch, outlineShape, buttonModifier) {
+                        launch({ external.call(phone) }, RiderText.RouteDialUnavailable)
                     }
+                    StopActionButton(RiderText.RouteMessageAction, RiderMissionIcons.Message, canLaunch, outlineShape, buttonModifier) {
+                        launch({ external.composeMessage(phone) }, RiderText.RouteMessageUnavailable)
+                    }
+                }
+                if (directions != null) {
                     StopActionButton(
-                        RiderText.RouteOpenMaps,
-                        if (operatorPickup) RiderMissionIcons.Pin else RiderMissionIcons.Map,
-                        enabled = enabled && !launching,
+                        if (homeDelivery) RiderText.RouteNavigateAction else RiderText.RouteOpenMaps,
+                        if (homeDelivery) RiderMissionIcons.Directions else if (operatorPickup) RiderMissionIcons.Pin else RiderMissionIcons.Map,
+                        enabled = canLaunch,
                         outlineShape = outlineShape,
                         modifier = buttonModifier,
                     ) {
-                        launching = true
-                        scope.launch {
-                            try {
-                                status = if (external.openDirections(directions)) null else RiderText.RouteMapsUnavailable
-                            } finally {
-                                launching = false
-                            }
+                        launch({ external.openDirections(directions) }, RiderText.RouteMapsUnavailable)
+                    }
+                    if (!homeDelivery) {
+                        StopActionButton(copyLabel, RiderMissionIcons.Copy, canLaunch, outlineShape, buttonModifier) {
+                            copyLocation(directions)
                         }
                     }
-                    StopActionButton(
-                        if (hasAddress) RiderText.RouteCopyAddress else RiderText.RouteCopyPin,
-                        RiderMissionIcons.Copy,
-                        enabled = enabled && !launching,
-                        outlineShape = outlineShape,
-                        modifier = buttonModifier,
-                    ) {
-                        external.copyLocation(copyText)
-                        status = if (hasAddress) RiderText.RouteAddressCopied else RiderText.RoutePinCopied
-                    }
                 }
-                if (phone != null && contactLabel != null) {
+                if (!homeDelivery && canCall) {
                     TextButton(
-                        onClick = {
-                            launching = true
-                            scope.launch {
-                                try {
-                                    status = if (external.call(phone)) null else RiderText.RouteDialUnavailable
-                                } finally {
-                                    launching = false
-                                }
-                            }
-                        },
-                        enabled = enabled && !launching,
-                    ) { Text(appText(contactLabel)) }
+                        onClick = { launch({ external.call(phone) }, RiderText.RouteDialUnavailable) },
+                        enabled = canLaunch,
+                    ) { Text(appText(RiderText.RouteCallPickup)) }
                 }
+            }
+        }
+        if (homeDelivery && directions != null) {
+            StopActionButton(copyLabel, RiderMissionIcons.Copy, canLaunch, outlineShape = null, modifier = Modifier) {
+                copyLocation(directions)
             }
         }
     }

@@ -15,9 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import dev.orestegabo.sequo.design.SequoActionButton as Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,11 +33,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -47,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.SequoDesign
 import dev.orestegabo.sequorider.core.missions.expectedMerchantPickupCount
@@ -57,6 +64,7 @@ import dev.orestegabo.sequorider.feature.settings.missionStatusText
 import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.RiderSettingsIcons
 import dev.orestegabo.sequorider.feature.settings.appText
+import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.ProofRequirement
 import dev.orestegabo.sequorider.model.RiderMission
@@ -66,6 +74,8 @@ import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.model.formatCfa
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.model.payEstimateCfa
+import dev.orestegabo.sequorider.platform.RiderPilotLocationStatus
+import dev.orestegabo.sequorider.platform.rememberRiderPilotLocation
 import dev.orestegabo.sequorider.ui.chrome.navigationIcon
 import dev.orestegabo.sequorider.ui.components.RiderCard
 import dev.orestegabo.sequorider.ui.components.RiderEmptyState
@@ -73,6 +83,7 @@ import dev.orestegabo.sequorider.ui.components.RiderIconMark
 import dev.orestegabo.sequorider.ui.components.RiderKeyValueRow
 import dev.orestegabo.sequorider.ui.missions.MissionActionButton
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
+import dev.orestegabo.sequorider.ui.navigation.pilot.RiderMissionNavigation
 import dev.orestegabo.sequorider.feature.settings.missionEtaText
 import dev.orestegabo.sequorider.feature.settings.missionPlaceText
 
@@ -111,11 +122,28 @@ fun ActiveRouteScreen(
         else -> null
     }
     val assignmentAt = mission?.acceptedAt ?: mission?.assignedAt
+    val navigationStop = mission?.navigationStop()?.takeUnless { accessDenied || isOffline }
+    val navigationScope = mission?.takeIf { navigationStop != null }?.let {
+        RouteNavigationScope(it.id, it.courierId, assignmentAt, it.status, it.destinationType)
+    }
+    val location = rememberRiderPilotLocation()
+    var gpsScope by remember { mutableStateOf<RouteNavigationScope?>(null) }
+    // Permission prompts and foreground refreshes temporarily unmount the map, not the route screen.
+    val preserveGps = gpsScope != null && !accessDenied && !isOffline &&
+        (gpsScope == navigationScope || (isLoading && navigationScope == null))
+    LaunchedEffect(gpsScope, preserveGps) {
+        if (gpsScope != null && !preserveGps) {
+            gpsScope = null
+            location.stop()
+        }
+    }
+
     var custodyNote by remember(mission?.id, assignmentAt, step) { mutableStateOf("") }
     val expectedCount = mission?.expectedMerchantPickupCount()
     var receivedCountText by remember(mission?.id, mission?.acceptedAt, expectedCount) { mutableStateOf("") }
-    var deliveryPin by remember(mission?.id, mission?.status, mission?.destinationType, mission?.pickupAt) { mutableStateOf("") }
-    var deliveryNote by remember(mission?.id, assignmentAt, step) { mutableStateOf("") }
+    var deliveryPin by remember(mission?.id, assignmentAt, step, mission?.currentStop) { mutableStateOf("") }
+    var deliveryNote by remember(mission?.id, assignmentAt, step, mission?.currentStop) { mutableStateOf("") }
+    var homeHandoffOpen by remember(mission?.id, assignmentAt, step, mission?.currentStop) { mutableStateOf(false) }
     var relayProof by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
     var lockerSlot by remember(mission?.id, mission?.status, mission?.relayPointId) { mutableStateOf("") }
     var problemDialogOpen by remember(mission?.id) { mutableStateOf(false) }
@@ -124,7 +152,7 @@ fun ActiveRouteScreen(
     var cancelReasonTouched by remember(mission?.id, mission?.assignmentAttempt) { mutableStateOf(false) }
     var detailsOpen by remember(mission?.id, step) { mutableStateOf(false) }
 
-    if (mission == null) {
+    if (mission == null || accessDenied) {
         LazyColumn(
             modifier = modifier,
             contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
@@ -202,13 +230,9 @@ fun ActiveRouteScreen(
             onClick = { onMarkPickupDone(mission, custodyNote, receivedCount.takeIf { expectedCount != null }) },
         )
         step == RiderMissionStep.HomeDelivery -> RouteAction(
-            label = RiderText.ConfirmDelivery,
-            enabled = !actionsDisabled && (if (requiresPin) deliveryPin.length == MaxDeliveryPinLength else deliveryNote.isNotBlank()),
-            onClick = {
-                val enteredPin = deliveryPin
-                deliveryPin = ""
-                onConfirmDelivery(mission, enteredPin, deliveryNote)
-            },
+            label = RiderText.RouteArrivedAtDestination,
+            enabled = !actionsDisabled,
+            onClick = { homeHandoffOpen = true },
         )
         step == RiderMissionStep.RelayDeposit -> RouteAction(
             label = RiderText.ConfirmDeposit,
@@ -222,6 +246,29 @@ fun ActiveRouteScreen(
         else -> null
     }
     val actionError = if (actionFailed || actionErrorText != null) actionErrorText ?: RiderText.MissionActionFailed else null
+    val homeDelivery = step == RiderMissionStep.HomeDelivery
+    if (homeDelivery && homeHandoffOpen && !isOffline) {
+        HomeDeliveryHandoffDialog(
+            deliveryPin = deliveryPin,
+            onPinChange = { deliveryPin = it.filter { char -> char in '0'..'9' }.take(MaxDeliveryPinLength) },
+            deliveryNote = deliveryNote,
+            onNoteChange = { deliveryNote = sanitizePickupText(it, MaxPickupReasonLength) },
+            requiresPin = requiresPin,
+            canEdit = !actionsDisabled,
+            actionInProgress = actionInProgress,
+            actionError = actionError,
+            onDismiss = {
+                homeHandoffOpen = false
+                deliveryPin = ""
+                deliveryNote = ""
+            },
+            onConfirm = {
+                val enteredPin = deliveryPin
+                deliveryPin = ""
+                onConfirmDelivery(mission, enteredPin, deliveryNote)
+            },
+        )
+    }
     if (canReportProblem && problemDialogOpen && !actionsDisabled) {
         RiderProblemDialog(
             title = if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem,
@@ -269,20 +316,50 @@ fun ActiveRouteScreen(
                 TextButton(onClick = onRefresh, enabled = canRefresh) { Text(appText(RiderText.Refresh)) }
             }
         }
-        RouteDetails(
-            mission = mission,
-            step = step,
-            deliveryNote = deliveryNote,
-            onDeliveryNoteChange = { deliveryNote = sanitizePickupText(it, MaxPickupReasonLength) },
-            actionsDisabled = actionsDisabled,
-        )
+        RouteDetails(mission = mission, step = step)
     }
 
-    RouteActionLayout(modifier, primaryAction, actionError) {
+    val navigation: (@Composable (Dp) -> Unit)? = if (navigationStop != null && navigationScope != null) {
+        { height ->
+            val trackingThisStop = gpsScope == navigationScope
+            RiderMissionNavigation(
+                stop = navigationStop,
+                location = location.copy(
+                    status = if (trackingThisStop) location.status else RiderPilotLocationStatus.Idle,
+                    fix = location.fix.takeIf { trackingThisStop },
+                    start = {
+                        gpsScope = navigationScope
+                        location.start()
+                    },
+                    stop = {
+                        gpsScope = null
+                        location.stop()
+                    },
+                ),
+                mapHeight = height,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else null
+    val reportDeliveryProblem: (@Composable () -> Unit)? = if (homeDelivery && canReportProblem) {
+        {
+            TextButton(
+                onClick = { problemDialogOpen = true },
+                enabled = !actionsDisabled,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(appText(RiderText.ReportDeliveryProblem)) }
+        }
+    } else null
+
+    RouteActionLayout(modifier, primaryAction, actionError, navigation, reportDeliveryProblem) {
         item {
-            RiderCard {
+            val stopContent: @Composable () -> Unit = {
                 Column(
-                    Modifier.fillMaxWidth().padding(if (operatorPickup || relayDeposit) 13.dp else SequoDesign.CardPadding),
+                    Modifier.fillMaxWidth().padding(when {
+                        homeDelivery -> 0.dp
+                        operatorPickup || relayDeposit -> 13.dp
+                        else -> SequoDesign.CardPadding
+                    }),
                     verticalArrangement = Arrangement.spacedBy(when {
                         relayDeposit -> 7.dp
                         operatorPickup -> 8.dp
@@ -298,6 +375,12 @@ fun ActiveRouteScreen(
                         RelayRouteHeader(mission.displayReference, onRefresh, canRefresh)
                         RelayRouteOverview(mission)
                         RiderStopActions(mission, step, enabled = !actionsDisabled, outlined = true)
+                    } else if (homeDelivery) {
+                        HomeDeliveryOverview(mission)
+                        RiderStopActions(mission, step, enabled = !actionsDisabled)
+                        if (onRefresh != null) {
+                            TextButton(onClick = onRefresh, enabled = canRefresh) { Text(appText(RiderText.Refresh)) }
+                        }
                     } else {
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             val compactRefresh = maxWidth < 250.dp * LocalDensity.current.fontScale
@@ -336,7 +419,7 @@ fun ActiveRouteScreen(
                         actionInProgress -> RouteFeedback(RiderText.MissionActionInProgress)
                     }
 
-                    if (step != RiderMissionStep.ReadOnly) HorizontalDivider()
+                    if (step != RiderMissionStep.ReadOnly && !homeDelivery) HorizontalDivider()
                     if (relayDeposit || mission.status == MissionStatus.DEPOSITED_AT_RELAY) {
                         RiderKeyValueRow(
                             appText(RiderText.PickupPackageReference),
@@ -400,25 +483,7 @@ fun ActiveRouteScreen(
                                 )
                             }
                         }
-                        RiderMissionStep.HomeDelivery -> {
-                            if (requiresPin) {
-                                Text(appText(RiderText.RouteHomeInstructions), style = MaterialTheme.typography.bodyMedium)
-                                DeliveryPinField(
-                                    deliveryPin,
-                                    enabled = !actionsDisabled,
-                                    onChange = { deliveryPin = it.filter { char -> char in '0'..'9' }.take(MaxDeliveryPinLength) },
-                                )
-                            } else {
-                                OutlinedTextField(
-                                    value = deliveryNote,
-                                    onValueChange = { deliveryNote = sanitizePickupText(it, MaxPickupReasonLength) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = !actionsDisabled,
-                                    label = { Text(appText(RiderText.RouteDeliveryProof)) },
-                                    maxLines = 3,
-                                )
-                            }
-                        }
+                        RiderMissionStep.HomeDelivery -> Unit
                         RiderMissionStep.RelayDeposit -> {
                             RelayDepositFields(
                                 lockerSlot = lockerSlot,
@@ -453,7 +518,7 @@ fun ActiveRouteScreen(
                             operatorPickup = true,
                         )
                     } else if (!merchantPickupForm) {
-                        if (canReportProblem && !relayDeposit) {
+                        if (canReportProblem && !relayDeposit && !homeDelivery) {
                             TextButton(onClick = { problemDialogOpen = true }, enabled = !actionsDisabled) {
                                 Text(appText(if (step == RiderMissionStep.Pickup) RiderText.CannotPickup else RiderText.ReportDeliveryProblem))
                             }
@@ -466,6 +531,7 @@ fun ActiveRouteScreen(
                     }
                 }
             }
+            if (homeDelivery) stopContent() else RiderCard(content = stopContent)
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -496,6 +562,14 @@ fun ActiveRouteScreen(
     }
 }
 
+private data class RouteNavigationScope(
+    val missionId: String,
+    val courierId: String?,
+    val assignmentAt: String?,
+    val status: MissionStatus,
+    val destination: MissionDestinationType,
+)
+
 private data class RouteAction(val label: RiderText, val enabled: Boolean, val onClick: () -> Unit)
 
 @Composable
@@ -503,31 +577,45 @@ private fun RouteActionLayout(
     modifier: Modifier,
     action: RouteAction?,
     actionError: RiderText?,
+    navigation: (@Composable (Dp) -> Unit)?,
+    afterAction: (@Composable () -> Unit)?,
     content: LazyListScope.() -> Unit,
 ) {
     BoxWithConstraints(modifier.imePadding()) {
-        // A very short viewport, such as a landscape phone with its keyboard open, needs the full scroll area.
         val keepActionVisible = action != null && maxHeight >= 180.dp
-        Column(Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
-                verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
-            ) {
-                content()
-                if (!keepActionVisible && action != null) {
-                    item { RouteActionContent(action, actionError) }
-                }
+        val pinNavigation = navigation != null && maxHeight >= 515.dp
+        val mapHeight = if (pinNavigation) (maxHeight * 0.43f).coerceIn(200.dp, 310.dp) else 220.dp
+        val footer: @Composable (Modifier) -> Unit = { footerModifier ->
+            Column(footerModifier) {
+                if (action != null) RouteActionContent(action, actionError)
+                afterAction?.invoke()
             }
-            if (keepActionVisible) {
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Column {
-                        HorizontalDivider()
-                        RouteActionContent(
-                            action,
-                            actionError,
-                            Modifier.padding(horizontal = SequoDesign.ScreenGutter, vertical = 8.dp),
-                        )
+        }
+
+        Column(Modifier.fillMaxSize()) {
+            if (pinNavigation) navigation(mapHeight)
+            Surface(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                shape = if (pinNavigation) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else MaterialTheme.shapes.extraSmall,
+                color = if (pinNavigation) MaterialTheme.colorScheme.surface else Color.Transparent,
+            ) {
+                Column {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
+                        verticalArrangement = Arrangement.spacedBy(SequoDesign.SectionGap),
+                    ) {
+                        if (!pinNavigation && navigation != null) item { navigation(mapHeight) }
+                        content()
+                        if (!keepActionVisible && action != null) item { footer(Modifier.fillMaxWidth()) }
+                    }
+                    if (keepActionVisible) {
+                        Surface(color = MaterialTheme.colorScheme.surface) {
+                            Column {
+                                HorizontalDivider()
+                                footer(Modifier.padding(horizontal = SequoDesign.ScreenGutter, vertical = 8.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -632,6 +720,118 @@ private fun RouteStepOverview(mission: RiderMission, step: RiderMissionStep) {
 }
 
 @Composable
+private fun HomeDeliveryOverview(mission: RiderMission) {
+    val colors = MaterialTheme.colorScheme
+    val place = mission.currentStepPlace(RiderMissionStep.HomeDelivery).orEmpty()
+    val address = mission.navigationStop()?.address?.takeIf(String::isNotBlank) ?: place.getOrNull(1)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(appText(RiderText.RouteDeliveryInProgress), style = MaterialTheme.typography.labelLarge)
+            Text(mission.displayReference, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        }
+        Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+            Text(
+                appText(RiderText.HomeDelivery),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+    HorizontalDivider()
+    Text(
+        place.firstOrNull()?.let { missionPlaceText(it) } ?: appText(RiderText.HomeDelivery),
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.Bold,
+    )
+    address?.takeUnless { it == place.firstOrNull() }?.let {
+        Text(missionPlaceText(it), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    }
+    val packages = when {
+        mission.packageCount == 1 -> appText(RiderText.PickupExpectedOne)
+        mission.packageCount > 1 -> appText(RiderText.PickupExpectedMany).replace("{count}", mission.packageCount.toString())
+        else -> null
+    }
+    val references = listOfNotNull(
+        packages,
+        mission.orderReference?.takeIf(String::isNotBlank)?.let { "${appText(RiderText.OrderId)} $it" },
+    )
+    if (references.isNotEmpty()) {
+        Text(references.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    }
+    mission.payEstimateCfa()?.let {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceContainerLow,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(appText(RiderText.OfferEstimatedPay), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                Text(it.formatCfa(), style = MaterialTheme.typography.titleSmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDeliveryHandoffDialog(
+    deliveryPin: String,
+    onPinChange: (String) -> Unit,
+    deliveryNote: String,
+    onNoteChange: (String) -> Unit,
+    requiresPin: Boolean,
+    canEdit: Boolean,
+    actionInProgress: Boolean,
+    actionError: RiderText?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val complete = if (requiresPin) deliveryPin.length == MaxDeliveryPinLength else deliveryNote.isNotBlank()
+    AlertDialog(
+        onDismissRequest = { if (!actionInProgress) onDismiss() },
+        title = { Text(appText(RiderText.ConfirmDelivery)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (actionError != null) RouteFeedback(actionError, isError = true)
+                if (actionInProgress) RouteFeedback(RiderText.MissionActionInProgress)
+                if (requiresPin) {
+                    Text(appText(RiderText.RouteHomeInstructions), style = MaterialTheme.typography.bodyMedium)
+                    DeliveryPinField(deliveryPin, enabled = canEdit, onChange = onPinChange)
+                }
+                OutlinedTextField(
+                    value = deliveryNote,
+                    onValueChange = onNoteChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = canEdit,
+                    label = {
+                        Text(appText(if (requiresPin) RiderText.RouteOptionalDeliveryProof else RiderText.RouteDeliveryProof))
+                    },
+                    maxLines = 3,
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, enabled = canEdit && complete) { Text(appText(RiderText.ConfirmDelivery)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !actionInProgress) { Text(appText(RiderText.Dismiss)) }
+        },
+    )
+}
+
+@Composable
 private fun DeliveryPinField(deliveryPin: String, enabled: Boolean, onChange: (String) -> Unit) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -653,19 +853,13 @@ private fun DeliveryPinField(deliveryPin: String, enabled: Boolean, onChange: (S
 }
 
 @Composable
-private fun RouteDetails(
-    mission: RiderMission,
-    step: RiderMissionStep,
-    deliveryNote: String,
-    onDeliveryNoteChange: (String) -> Unit,
-    actionsDisabled: Boolean,
-) {
+private fun RouteDetails(mission: RiderMission, step: RiderMissionStep) {
     Column(Modifier.fillMaxWidth().padding(vertical = SequoDesign.CardPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         mission.orderReference?.takeIf(String::isNotBlank)?.let { RiderKeyValueRow(appText(RiderText.OrderId), it) }
         RiderKeyValueRow(appText(RiderText.MissionType), missionModeText(mission.deliveryOptionId, mission.serviceType.name))
         mission.assignmentWorkforceType?.let { RiderKeyValueRow(appText(RiderText.Workforce), missionWorkforceText(it)) }
         mission.packageCount.takeIf { it > 0 }?.let { RiderKeyValueRow(appText(RiderText.PackageCount), it.toString()) }
-        if (mission.isInProgress()) {
+        if (mission.isInProgress() && step != RiderMissionStep.HomeDelivery) {
             mission.payEstimateCfa()?.let { RiderKeyValueRow(appText(RiderText.OfferEstimatedPay), it.formatCfa()) }
         }
         val timing = missionEtaText(mission.etaMinutes, mission.slaLabel)
@@ -676,16 +870,6 @@ private fun RouteDetails(
         if (step == RiderMissionStep.HomeDelivery) {
             mission.customerDeliveryNote?.takeIf { it.isNotBlank() && mission.currentStop == null }?.let {
                 RiderKeyValueRow(appText(RiderText.CustomerDeliveryNote), it)
-            }
-            if (ProofRequirement.DELIVERY_PIN in mission.proofRequirements) {
-                OutlinedTextField(
-                    value = deliveryNote,
-                    onValueChange = onDeliveryNoteChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !actionsDisabled,
-                    label = { Text(appText(RiderText.RouteOptionalDeliveryProof)) },
-                    maxLines = 3,
-                )
             }
         }
         if (step == RiderMissionStep.ReadOnly && mission.status != MissionStatus.PROBLEM_REPORTED && mission.incident?.awaitingOperations != true) {

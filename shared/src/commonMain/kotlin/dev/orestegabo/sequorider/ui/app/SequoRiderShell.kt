@@ -1256,7 +1256,12 @@ fun SequoRiderShell(
 
         val backDestination = if (viewingOffer) offerOrigin else riderBackDestination(currentSection, historyOrigin)
         val showOfferLayout = viewingOffer && confirmedDecline == null
-        val showBottomBar = !showOfferLayout
+        val focusedHomeDelivery = currentSection == RiderSection.ActiveRoute && detailSummary?.let {
+            it.status == MissionStatus.PICKED_UP_FROM_SELLER &&
+                it.destinationType == MissionDestinationType.CUSTOMER_ADDRESS &&
+                it.incident?.awaitingOperations != true
+        } == true
+        val showBottomBar = !showOfferLayout && !focusedHomeDelivery
         fun openSection(section: RiderSection) {
             selectedOffer = null
             openInboxRequest = 0
@@ -1629,7 +1634,7 @@ fun SequoRiderShell(
                                 currentSection = RiderSection.Missions
                             },
                             onCancelMission = ::cancelMission,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().then(if (showBottomBar) Modifier else Modifier.navigationBarsPadding()),
                         )
                         RiderSection.History -> courseHistory()
                         RiderSection.Payout -> PayoutScreen(
