@@ -188,10 +188,12 @@ internal fun RiderIncidentDetails(incident: RiderIncident?, reference: String, a
                 Text(appText(RiderText.IncidentPhotoAttached), style = MaterialTheme.typography.labelLarge,
                     color = missionAccent())
             }
-            val instruction = when (incident?.nextAction) {
-                RiderIncidentAction.KEEP_PARCEL_AND_CONTACT_OPERATIONS -> RiderText.FieldKeepParcel
-                RiderIncidentAction.WAIT_FOR_OPERATIONS -> RiderText.FieldWaitForOperations
-                RiderIncidentAction.CONTACT_OPERATIONS, null -> RiderText.FieldConfirmCustody
+            val instruction = when {
+                incident?.reason == RiderProblemReason.PACKAGE_LOST -> RiderText.RoadsideLostOperations
+                incident?.requestParcelTransfer == true -> RiderText.RoadsideTransferRecorded
+                incident?.nextAction == RiderIncidentAction.KEEP_PARCEL_AND_CONTACT_OPERATIONS -> RiderText.FieldKeepParcel
+                incident?.nextAction == RiderIncidentAction.WAIT_FOR_OPERATIONS -> RiderText.FieldWaitForOperations
+                else -> RiderText.FieldConfirmCustody
             }
             Text(appText(instruction), style = MaterialTheme.typography.bodyMedium)
             Surface(
@@ -240,7 +242,8 @@ private fun IncidentParcelHolder(incident: RiderIncident?) {
         RiderParcelHolder.RELAY -> RiderText.FieldHolderRelay
         RiderParcelHolder.UNKNOWN, null -> RiderText.FieldHolderUnknown
     }
-    RiderKeyValueRow(appText(RiderText.FieldParcelHolder), appText(holder))
+    val holderLabel = if (incident?.reason == RiderProblemReason.PACKAGE_LOST) RiderText.RoadsideLastParcelHolder else RiderText.FieldParcelHolder
+    RiderKeyValueRow(appText(holderLabel), appText(holder))
 }
 
 private val incidentStatusIcon = incidentCircleIcon("Incident status", isInformation = false)
@@ -325,6 +328,12 @@ internal val RiderProblemReason.title: RiderText
         RiderProblemReason.RELAY_UNAVAILABLE -> RiderText.FieldRelayUnavailable
         RiderProblemReason.SEQUO_UNAVAILABLE -> RiderText.FieldSequoUnavailable
         RiderProblemReason.OTHER -> RiderText.FieldOther
+        RiderProblemReason.FLAT_TIRE -> RiderText.RoadsideFlatTire
+        RiderProblemReason.COLLISION -> RiderText.RoadsideCollision
+        RiderProblemReason.MECHANICAL_BREAKDOWN -> RiderText.RoadsideBreakdown
+        RiderProblemReason.POLICE_STOP -> RiderText.RoadsidePoliceStop
+        RiderProblemReason.ROAD_BLOCKED_WEATHER -> RiderText.RoadsideBlockedWeather
+        RiderProblemReason.PACKAGE_LOST -> RiderText.RoadsideParcelLost
     }
 
 private const val MaxProblemNoteLength = 100

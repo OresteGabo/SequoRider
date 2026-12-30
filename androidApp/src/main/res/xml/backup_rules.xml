@@ -3,4 +3,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="sequo_rider_auth_session.xml" />
     <exclude domain="sharedpref" path="sequo_rider_secure_tokens.xml" />
+    <exclude domain="sharedpref" path="sequo_rider_offline_actions.xml" />
 </full-backup-content>

@@ -23,6 +23,7 @@ import dev.orestegabo.sequorider.model.ProofRequirement
 import dev.orestegabo.sequorider.model.RiderParcelHolder
 import dev.orestegabo.sequorider.model.RiderIncidentPhoto
 import dev.orestegabo.sequorider.model.RiderProblemDraft
+import dev.orestegabo.sequorider.model.RiderProblemLocation
 import dev.orestegabo.sequorider.model.RiderProblemReason
 import dev.orestegabo.sequorider.model.RiderWorkBlockReason
 import dev.orestegabo.sequorider.model.isInProgress
@@ -808,7 +809,7 @@ class RiderMissionClientTest {
     }
 
     @Test
-    fun incidentPhotoUsesTheScopedMultipartReportAndConfirmsAttachmentAfterResponseLoss() = runBlocking {
+    fun roadsidePhotoAndHandoffUseTheScopedMultipartReportAndReceiptAfterResponseLoss() = runBlocking {
         val path = "/api/rider/missions/mission-with-incident/problem"
         val revision = "2026-11-08T10:00:00Z"
         val jpeg = ByteArrayOutputStream().use { output ->
@@ -828,7 +829,9 @@ class RiderMissionClientTest {
                     val body = exchange.requestBody.readBytes().toString(Charsets.ISO_8859_1)
                     val valid = type.startsWith("multipart/form-data") &&
                         "name=report" in body && "Content-Type: application/json" in body &&
-                        "RECIPIENT_UNREACHABLE" in body && revision in body && "Nobody answered." in body &&
+                        "COLLISION" in body && revision in body && "Stopped off the road." in body &&
+                        "\"requestParcelTransfer\":true" in body && "\"latitude\":6.145" in body &&
+                        "\"longitude\":1.224" in body && "\"accuracyMeters\":9.0" in body &&
                         "name=evidenceSource" in body && "CAMERA_CAPTURE" in body &&
                         "name=photo" in body && "Content-Type: image/jpeg" in body &&
                         jpeg.toString(Charsets.ISO_8859_1) in body
@@ -837,8 +840,10 @@ class RiderMissionClientTest {
                 }
                 writes.get() == 1 && exchange.requestURI.rawQuery?.startsWith("idempotencyKey=mission-with-incident-problem-") == true -> {
                     requests += "scoped receipt"
-                    200 to """{"assignmentReleased":false,"photoAttached":true,"incident":{
-                        "holder":"RIDER","nextAction":"KEEP_PARCEL_AND_CONTACT_OPERATIONS","photoAttached":true}}"""
+                    200 to """{"assignmentReleased":false,"photoAttached":true,"requestParcelTransfer":true,"incident":{
+                        "holder":"RIDER","nextAction":"KEEP_PARCEL_AND_CONTACT_OPERATIONS","photoAttached":true,
+                        "reasonCode":"COLLISION","location":{"latitude":6.145,"longitude":1.224,"accuracyMeters":9.0},
+                        "requestParcelTransfer":true}}"""
                 }
                 else -> 404 to "{}"
             }
@@ -855,11 +860,19 @@ class RiderMissionClientTest {
             val assigned = DemoRiderData.missions.first().copy(
                 id = "mission-with-incident", updatedAt = revision, status = MissionStatus.PICKED_UP_FROM_SELLER,
             )
-            val draft = RiderProblemDraft(RiderProblemReason.RECIPIENT_UNREACHABLE, "Nobody answered.", RiderIncidentPhoto(jpeg))
+            val location = RiderProblemLocation(latitude = 6.145, longitude = 1.224, accuracyMeters = 9.0)
+            val draft = RiderProblemDraft(
+                RiderProblemReason.COLLISION, "Stopped off the road.", RiderIncidentPhoto(jpeg),
+                location = location, requestParcelTransfer = true,
+            )
             val outcome = repo.reportProblemWithReadback(assigned, assigned.fieldProblemReport(draft))
             assertTrue(outcome is RiderProblemReportResult.Receipt)
+            val incident = checkNotNull(outcome.receipt.incident)
             assertTrue(outcome.receipt.photoAttached)
-            assertTrue(outcome.receipt.incident?.photoAttached == true)
+            assertTrue(incident.photoAttached)
+            assertTrue(outcome.receipt.requestParcelTransfer)
+            assertEquals(RiderProblemReason.COLLISION, incident.reason)
+            assertEquals(location, incident.location)
             assertEquals(listOf("photo report", "scoped receipt"), requests.toList())
             assertEquals(1, writes.get())
         } finally {

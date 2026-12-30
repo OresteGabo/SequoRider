@@ -27,11 +27,13 @@ internal suspend fun RiderMissionRepository.reportProblemWithReadback(
     val submitted = riderRequest { reportProblem(mission.id, report) }
     submitted.getOrNull()?.takeIf {
         it.id == mission.id && !it.courierId.isNullOrBlank() && it.courierId == mission.courierId && it.status == MissionStatus.PROBLEM_REPORTED
-    }?.takeIf { report.draft.photo == null || it.incident?.photoAttached == true }
+    }?.takeIf {
+        report.draft.matchesRecordedReport(it.incident?.photoAttached == true, it.incident?.requestParcelTransfer == true)
+    }
         ?.let { return RiderProblemReportResult.Active(it) }
 
     val receipt = riderRequest { getProblemReceipt(mission.id, report.idempotencyKey) }.getOrNull()
-    if (receipt != null && (report.draft.photo == null || receipt.photoAttached)) {
+    if (receipt != null && report.draft.matchesRecordedReport(receipt.photoAttached, receipt.requestParcelTransfer)) {
         return RiderProblemReportResult.Receipt(receipt)
     }
 
@@ -43,5 +45,8 @@ internal suspend fun RiderMissionRepository.reportProblemWithReadback(
     }
     throw RiderProblemUnconfirmedException(failure)
 }
+
+internal fun RiderProblemDraft.matchesRecordedReport(photoAttached: Boolean, transferRequested: Boolean): Boolean =
+    (photo == null || photoAttached) && (!requestParcelTransfer || transferRequested)
 
 internal class RiderProblemUnconfirmedException(cause: Throwable?) : Exception("The problem report was not confirmed.", cause)

@@ -13,6 +13,7 @@ import dev.orestegabo.sequorider.model.RiderConsolidationReceipt
 import dev.orestegabo.sequorider.model.RiderIncident
 import dev.orestegabo.sequorider.model.RiderIncidentAction
 import dev.orestegabo.sequorider.model.RiderParcelHolder
+import dev.orestegabo.sequorider.model.RiderProblemLocation
 import dev.orestegabo.sequorider.model.RiderProblemReason
 import dev.orestegabo.sequorider.model.RiderProblemReceipt
 import dev.orestegabo.sequorider.model.RiderProblemReport
@@ -165,6 +166,8 @@ class RiderMissionApiClient(
             note = report.draft.note,
             expectedUpdatedAt = report.expectedUpdatedAt,
             idempotencyKey = report.idempotencyKey,
+            location = report.draft.location,
+            requestParcelTransfer = report.draft.requestParcelTransfer,
         )
         val photo = report.draft.photo?.jpeg ?: return postMission(missionId, "problem", request)
         require(photo.size <= RiderApplicationDocumentLimit && isRiderApplicationJpeg(photo))
@@ -570,6 +573,8 @@ private data class ProblemRequest(
     val note: String?,
     val expectedUpdatedAt: String?,
     val idempotencyKey: String,
+    val location: RiderProblemLocation? = null,
+    val requestParcelTransfer: Boolean = false,
 )
 
 @Serializable
@@ -580,6 +585,8 @@ private data class IncidentDto(
     val reasonCode: String? = null,
     val note: String? = null,
     val photoAttached: Boolean = false,
+    val location: RiderProblemLocation? = null,
+    val requestParcelTransfer: Boolean = false,
 ) {
     fun toModel() = RiderIncident(
         holder = RiderParcelHolder.entries.firstOrNull { it.name == holder } ?: RiderParcelHolder.UNKNOWN,
@@ -588,6 +595,11 @@ private data class IncidentDto(
         reason = RiderProblemReason.entries.firstOrNull { it.name == reasonCode },
         note = note?.trim()?.takeIf(String::isNotBlank),
         photoAttached = photoAttached,
+        location = location?.takeIf {
+            it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 &&
+                it.accuracyMeters?.let { accuracy -> accuracy.isFinite() && accuracy > 0 } != false
+        },
+        requestParcelTransfer = requestParcelTransfer,
     )
 }
 
@@ -596,8 +608,14 @@ private data class ProblemReceiptDto(
     val assignmentReleased: Boolean,
     val incident: IncidentDto? = null,
     val photoAttached: Boolean = false,
+    val requestParcelTransfer: Boolean = false,
 ) {
-    fun toModel() = RiderProblemReceipt(assignmentReleased, incident?.toModel(), photoAttached || incident?.photoAttached == true)
+    fun toModel() = RiderProblemReceipt(
+        assignmentReleased = assignmentReleased,
+        incident = incident?.toModel(),
+        photoAttached = photoAttached || incident?.photoAttached == true,
+        requestParcelTransfer = requestParcelTransfer || incident?.requestParcelTransfer == true,
+    )
 }
 
 private val E164SupportNumber = Regex("[+][1-9][0-9]{6,14}")

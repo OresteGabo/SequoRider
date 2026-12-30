@@ -260,6 +260,12 @@ private fun IncidentReasonRow(reason: RiderProblemReason, selected: Boolean, ena
         RiderProblemReason.PACKAGE_MISSING -> RiderSection.Missions.navigationIcon() to RiderText.IncidentMissingHint
         RiderProblemReason.PICKUP_UNAVAILABLE -> RiderMissionIcons.Store to RiderText.IncidentPickupHint
         RiderProblemReason.OTHER -> RiderSettingsIcons.Help to RiderText.IncidentOtherHint
+        RiderProblemReason.FLAT_TIRE -> RiderMissionIcons.Clock to RiderText.RoadsideFlatTireHint
+        RiderProblemReason.COLLISION -> RiderMissionIcons.Warning to RiderText.RoadsideCollisionHint
+        RiderProblemReason.MECHANICAL_BREAKDOWN -> RiderSettingsIcons.Build to RiderText.RoadsideBreakdownHint
+        RiderProblemReason.POLICE_STOP -> RiderSettingsIcons.Shield to RiderText.RoadsidePoliceStopHint
+        RiderProblemReason.ROAD_BLOCKED_WEATHER -> RiderMissionIcons.Bolt to RiderText.RoadsideBlockedWeatherHint
+        RiderProblemReason.PACKAGE_LOST -> RiderSection.Missions.navigationIcon() to RiderText.RoadsideParcelHint
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),

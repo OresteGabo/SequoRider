@@ -11,8 +11,9 @@ internal suspend fun RiderMissionRepository.completeCustomerDeliveryWithReadback
     mission: RiderMission,
     deliveryPin: String?,
     note: String?,
+    idempotencyKey: String = "${mission.id}-deliver",
 ): RiderMission = confirmCustodyWrite(mission.id, { it.confirmsDeliveryFor(mission) }, ::RiderDeliveryUnconfirmedException) {
-    markDelivered(mission.id, note, deliveryPin, "${mission.id}-deliver")
+    markDelivered(mission.id, note, deliveryPin, idempotencyKey)
 }
 
 internal suspend fun RiderMissionRepository.completeRelayDepositWithReadback(
