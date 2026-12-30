@@ -79,7 +79,17 @@ internal fun MissionOfferCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         OfferStops(mission, detail = false, modifier = Modifier.weight(1f))
-                        if (showThumbnail) RiderMissionMap(RiderMissionMapVariant.Thumbnail)
+                        if (showThumbnail) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ) {
+                                Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+                                    Icon(RiderSection.Missions.navigationIcon(), contentDescription = null, modifier = Modifier.size(26.dp))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -204,14 +214,13 @@ private fun AvailableMissionOffer(
     val salaried = mission.assignmentWorkforceType.riderPayWorkforce() == RiderPayWorkforce.Salaried
     val pickup = mission.offerMap?.pickup
     val dropoff = mission.offerMap?.dropoff
+    val showMap = pickup != null || dropoff != null
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val mapHeight = (maxHeight * 0.41f).coerceAtMost(340.dp)
         Column {
-            RiderOfferStreetMap(
-                pickup = pickup,
-                dropoff = dropoff,
-                height = mapHeight,
-            )
+            if (showMap) {
+                RiderOfferStreetMap(pickup = pickup, dropoff = dropoff, height = mapHeight)
+            }
             Surface(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -241,7 +250,7 @@ private fun AvailableMissionOffer(
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                                 Text(
-                                    appText(if (pickup == null && dropoff == null) RiderText.OfferMapNoAreas else RiderText.OfferMapAreas),
+                                    appText(if (showMap) RiderText.OfferMapAreas else RiderText.OfferMapNoAreas),
                                     color = colors.onSurfaceVariant,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
