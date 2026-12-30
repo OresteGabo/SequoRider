@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,13 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -147,7 +144,15 @@ internal fun RiderReturningAuthScreen(
                     )
                     Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         authFeedback()
-                        ReturningGoogleSignIn(lastSignInEmailHint, enabled = !isLoading, showProgress = showGoogleProgress, onClick = onGoogleLogin)
+                        lastSignInEmailHint?.let { email ->
+                            Text(
+                                "${appText(RiderText.ReturningRiderLastSignIn)} · $email",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 15.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.primary,
+                            )
+                        }
+                        ReturningGoogleSignIn(enabled = !isLoading, showProgress = showGoogleProgress, onClick = onGoogleLogin)
                         ReturningAppleSignIn()
                     }
                     Spacer(Modifier.height(if (wideSpacing) 14.dp else 8.dp))
@@ -177,64 +182,40 @@ internal fun RiderReturningAuthScreen(
 
 @Composable
 private fun ReturningGoogleSignIn(
-    maskedEmail: String?,
     enabled: Boolean,
     showProgress: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val inlineBadge = maxWidth >= 270.dp && LocalDensity.current.fontScale < 1.4f
-        val title = appText(RiderText.ContinueWithGoogle)
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            if (maskedEmail != null && !inlineBadge) ReturningSignInBadge(Modifier.padding(end = 11.dp, bottom = 4.dp))
-            Box(Modifier.fillMaxWidth().padding(top = if (maskedEmail != null && inlineBadge) 7.dp else 0.dp)) {
-                Surface(
-                    onClick = onClick,
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    shape = RoundedCornerShape(11.dp),
-                    color = colors.surface,
-                    contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
-                    border = BorderStroke(1.dp, colors.outlineVariant),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (showProgress) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                        else Image(
-                            painter = painterResource(Res.drawable.rider_auth_google_icon),
-                            contentDescription = title.takeIf { maskedEmail != null },
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Text(
-                            if (showProgress) appText(RiderText.SigningIn) else maskedEmail ?: title,
-                            style = style.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-                if (maskedEmail != null && inlineBadge) {
-                    ReturningSignInBadge(Modifier.align(Alignment.TopEnd).padding(end = 14.dp).offset(y = (-8).dp))
-                }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+        shape = RoundedCornerShape(11.dp),
+        color = colors.surface,
+        contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showProgress) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+            } else {
+                Image(
+                    painter = painterResource(Res.drawable.rider_auth_google_icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
             }
+            Text(
+                appText(if (showProgress) RiderText.SigningIn else RiderText.ContinueWithGoogle),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+            )
         }
-    }
-}
-
-@Composable
-private fun ReturningSignInBadge(modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Surface(modifier, shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
-        Text(
-            appText(RiderText.ReturningRiderLastSignIn),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
     }
 }
 
