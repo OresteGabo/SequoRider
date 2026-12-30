@@ -41,6 +41,12 @@ internal class RiderApplicationApi(
             setBody(application)
         }.body()
 
+    suspend fun setVerificationMethod(request: RiderVerificationMethodRequest): RiderApplicationResponse =
+        client.post("$endpoint/verification-method") {
+            contentType(ContentType.Application.Json)
+            setBody(request)
+        }.body()
+
     suspend fun respond(requestId: String, reply: RiderApplicationReply): RiderApplicationResponse {
         require(reply.note == null || reply.note.length <= RiderApplicationResponseNoteLimit)
         require(reply.note?.isNotBlank() == true || reply.files.isNotEmpty())
@@ -94,6 +100,46 @@ internal data class RiderApplicationResponse(
     val dispatchPaused: Boolean = false,
     val vehicleType: String? = null,
     val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
+    val verificationSites: List<RiderVerificationSite> = emptyList(),
+    val verification: RiderVerification? = null,
+)
+
+@Serializable
+internal data class RiderVerificationMethodRequest(
+    val method: RiderVerificationMethod,
+    val siteId: String?,
+    val expectedApplicationUpdatedAt: String,
+    val idempotencyKey: String,
+)
+
+@Serializable
+internal enum class RiderVerificationMethod { IN_APP, IN_PERSON }
+
+@Serializable
+internal data class RiderVerification(
+    val method: RiderVerificationMethod,
+    val visit: RiderInPersonVisit? = null,
+)
+
+@Serializable
+internal data class RiderVerificationSite(
+    val id: String,
+    val name: String,
+    val address: String,
+    val hours: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+)
+
+@Serializable
+internal data class RiderInPersonVisit(
+    val reference: String,
+    val site: RiderVerificationSite,
+    val selectedAt: String,
+    val verifiedAt: String? = null,
+    val requiredOriginalKinds: List<String> = emptyList(),
+    val qrRows: List<String> = emptyList(),
+    val siteAvailable: Boolean = true,
 )
 
 @Serializable

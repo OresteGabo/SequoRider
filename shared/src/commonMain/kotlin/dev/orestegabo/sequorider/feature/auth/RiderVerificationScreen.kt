@@ -65,6 +65,7 @@ internal fun RiderVerificationScreen(
     problem: RiderApplicantReplyProblem?,
     onBack: () -> Unit,
     onReply: (String, RiderApplicationReply) -> Unit,
+    onChooseOffice: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -74,7 +75,7 @@ internal fun RiderVerificationScreen(
     var previewKind by remember { mutableStateOf<String?>(null) }
     var cameraProblem by remember { mutableStateOf<RiderApplicationCameraResult?>(null) }
     var attemptedReply by remember { mutableStateOf<RiderApplicationReply?>(null) }
-    var confirmExit by remember { mutableStateOf(false) }
+    var exitAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var supportOpen by remember { mutableStateOf(false) }
     val camera = rememberRiderApplicationCamera { result ->
         val kind = openingCameraFor
@@ -103,15 +104,17 @@ internal fun RiderVerificationScreen(
         camera()
     }
 
-    fun leaveVerification() {
+    fun leaveVerification(action: () -> Unit) {
         if (!enabled) return
-        if (photos.isEmpty()) onBack() else confirmExit = true
+        if (photos.isEmpty()) action() else exitAction = action
     }
 
-    RiderBackHandler(enabled = true, onBack = ::leaveVerification)
+    val goBack = { leaveVerification(onBack) }
+
+    RiderBackHandler(enabled = true, onBack = goBack)
     Surface(modifier.fillMaxSize(), color = colors.background) {
         Column(Modifier.fillMaxSize()) {
-            VerificationHeader(onBack = ::leaveVerification, onHelp = { supportOpen = true }, enabled = enabled)
+            VerificationHeader(onBack = goBack, onHelp = { supportOpen = true }, enabled = enabled)
             Column(
                 modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                     .padding(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
@@ -159,11 +162,15 @@ internal fun RiderVerificationScreen(
                         Text(if (isSending) applicantText("Sending photos…", "Envoi des photos…")
                             else applicantText("Submit for review", "Envoyer pour examen"))
                     }
-                    Text(
-                        applicantText("Photos are sent to Sequo for application review.", "Les photos sont transmises à Sequo pour examiner votre dossier."),
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    if (onChooseOffice != null) {
+                        TextButton(
+                            onClick = { leaveVerification(onChooseOffice) },
+                            enabled = enabled,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(applicantText("Verify in person", "Vérifier en agence"))
+                        }
+                    }
                 }
             }
         }
@@ -178,16 +185,19 @@ internal fun RiderVerificationScreen(
             )
         }
     }
-    if (confirmExit) {
+    exitAction?.let { action ->
         AlertDialog(
-            onDismissRequest = { confirmExit = false },
+            onDismissRequest = { exitAction = null },
             title = { Text(applicantText("Leave verification?", "Quitter la vérification ?")) },
             text = { Text(applicantText("You’ll need to retake the photos you haven’t sent.", "Vous devrez reprendre les photos que vous n’avez pas envoyées.")) },
             confirmButton = {
-                TextButton(onClick = onBack) { Text(applicantText("Leave", "Quitter")) }
+                TextButton(onClick = {
+                    exitAction = null
+                    action()
+                }) { Text(applicantText("Leave", "Quitter")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmExit = false }) { Text(applicantText("Keep photos", "Garder les photos")) }
+                TextButton(onClick = { exitAction = null }) { Text(applicantText("Keep photos", "Garder les photos")) }
             },
         )
     }

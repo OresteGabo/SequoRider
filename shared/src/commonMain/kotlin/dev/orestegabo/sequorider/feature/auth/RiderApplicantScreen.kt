@@ -51,6 +51,8 @@ import dev.orestegabo.sequo.design.SequoPanel
 import dev.orestegabo.sequo.design.sequoBrandSymbolPainter
 import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.core.application.RiderApplicationReviewRequest
+import dev.orestegabo.sequorider.core.application.RiderInPersonVisit
+import dev.orestegabo.sequorider.core.application.RiderVerificationSite
 import dev.orestegabo.sequorider.feature.settings.AppLanguage
 import dev.orestegabo.sequorider.feature.settings.LocalAppLanguage
 import dev.orestegabo.sequorider.feature.settings.RiderSupportDialog
@@ -75,6 +77,8 @@ internal data class RiderApplicantProgress(
     val canAccessWorkspace: Boolean = false,
     val vehicleType: String? = null,
     val reviewRequests: List<RiderApplicationReviewRequest> = emptyList(),
+    val verificationSites: List<RiderVerificationSite> = emptyList(),
+    val inPersonVisit: RiderInPersonVisit? = null,
 )
 
 internal data class RiderApplicantDraft(
@@ -99,6 +103,9 @@ internal fun RiderApplicantScreen(
     replyFailure: Pair<String, RiderApplicantReplyProblem>?,
     onSubmit: (RiderApplicantDraft) -> Unit,
     onReply: (String, RiderApplicationReply) -> Unit,
+    visitProblem: String?,
+    onChangeVerification: (String?) -> Unit,
+    onClearVisitProblem: () -> Unit,
     onRefresh: () -> Unit,
     onOpenWorkspace: () -> Unit,
     onSignOut: () -> Unit,
@@ -117,12 +124,43 @@ internal fun RiderApplicantScreen(
             val scope = rememberCoroutineScope()
             var supportOpen by remember { mutableStateOf(false) }
             var deferredVerificationId by remember { mutableStateOf<String?>(null) }
+            var choosingOffice by remember { mutableStateOf(false) }
+            var deferredVisitReference by remember { mutableStateOf<String?>(null) }
             val stage = status?.stage
+            val visit = status?.inPersonVisit?.takeIf { stage == RiderApplicantStage.PENDING }
+            LaunchedEffect(visit?.reference) {
+                if (visit != null) choosingOffice = false
+            }
             LaunchedEffect(stage) { scroll.scrollTo(0) }
             val verification = status?.reviewRequests?.firstOrNull {
                 it.requiredPhotoKinds.isNotEmpty() && it.respondedAt == null
             }?.takeIf { stage == RiderApplicantStage.PENDING }
-            if (verification != null && verification.id != deferredVerificationId) {
+            if ((choosingOffice && verification != null) || (visit != null && visit.reference != deferredVisitReference)) {
+                RiderInPersonVerificationScreen(
+                    sites = status?.verificationSites.orEmpty(),
+                    visit = visit,
+                    busy = busy,
+                    problem = visitProblem ?: errorMessage,
+                    onSelectSite = { siteId -> onChangeVerification(siteId) },
+                    onUseInApp = {
+                        if (visit == null) {
+                            choosingOffice = false
+                            onClearVisitProblem()
+                        } else {
+                            deferredVerificationId = null
+                            onChangeVerification(null)
+                        }
+                    },
+                    onBack = {
+                        choosingOffice = false
+                        deferredVisitReference = visit?.reference
+                        deferredVerificationId = verification?.id
+                        onClearVisitProblem()
+                    },
+                    onRefresh = onRefresh,
+                    modifier = Modifier.widthIn(max = 510.dp).fillMaxSize(),
+                )
+            } else if (visit == null && verification != null && verification.id != deferredVerificationId) {
                 key(verification.id, verification.requiredPhotoKinds) {
                     RiderVerificationScreen(
                         request = verification,
@@ -132,6 +170,12 @@ internal fun RiderApplicantScreen(
                         problem = replyFailure?.takeIf { it.first == verification.id }?.second,
                         onBack = { deferredVerificationId = verification.id },
                         onReply = onReply,
+                        onChooseOffice = status.verificationSites.takeIf { it.isNotEmpty() }?.let {
+                            {
+                                onClearVisitProblem()
+                                choosingOffice = true
+                            }
+                        },
                         modifier = Modifier.widthIn(max = 510.dp).fillMaxSize(),
                     )
                 }
@@ -180,7 +224,10 @@ internal fun RiderApplicantScreen(
                                 onReply = onReply,
                                 onRefresh = onRefresh,
                                 onOpenWorkspace = onOpenWorkspace,
-                                onOpenVerification = verification?.let { { deferredVerificationId = null } },
+                                onOpenVerification = verification?.takeIf { visit == null }?.let {
+                                    { deferredVerificationId = null }
+                                },
+                                onOpenVisit = visit?.let { { deferredVisitReference = null } },
                             )
                         }
                     }

@@ -53,6 +53,7 @@ internal fun RiderApplicantStatusCard(
     onRefresh: () -> Unit,
     onOpenWorkspace: () -> Unit,
     onOpenVerification: (() -> Unit)? = null,
+    onOpenVisit: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val stage = status.stage
@@ -61,7 +62,13 @@ internal fun RiderApplicantStatusCard(
     val provisioned = stage == RiderApplicantStage.ALREADY_PROVISIONED
     val rejected = stage == RiderApplicantStage.REJECTED
     val checkAccess = approved || provisioned
-    val actionRequired = pending && status.reviewRequests.any { it.respondedAt == null }
+    val visit = status.inPersonVisit
+    val reviewRequests = status.reviewRequests.filter {
+        visit == null || it.requiredPhotoKinds.isEmpty()
+    }
+    val actionRequired = pending && reviewRequests.any { it.respondedAt == null }
+    val waitingForVisit = pending && onOpenVisit != null && visit?.verifiedAt == null
+    val officeUnavailable = waitingForVisit && visit?.siteAvailable == false
     val language = LocalAppLanguage.current
     val submissionTime = parseRiderHistoryInstant(status.submittedAt)?.let { formatRiderHistoryTime(it, language) }
     val decisionTime = parseRiderHistoryInstant(status.updatedAt)?.let { formatRiderHistoryTime(it, language) }
@@ -91,7 +98,8 @@ internal fun RiderApplicantStatusCard(
                 ) {
                     Icon(RiderMissionIcons.Clock, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text(
-                        if (onOpenVerification != null) applicantText("Photos needed", "Photos requises")
+                        if (waitingForVisit) applicantText("In-person verification", "Vérification en agence")
+                        else if (onOpenVerification != null) applicantText("Verification needed", "Vérification requise")
                         else if (actionRequired) applicantText("Reply needed", "Réponse attendue")
                         else applicantText("In review", "En cours d’examen"),
                         style = MaterialTheme.typography.labelLarge,
@@ -112,13 +120,23 @@ internal fun RiderApplicantStatusCard(
             }
         }
         ApplicantTitle(
-            if (onOpenVerification != null) applicantText("Complete profile verification", "Complétez la vérification du profil") else overview.title,
+            when {
+                waitingForVisit -> applicantText("Verify your profile in person", "Vérifiez votre profil en agence")
+                onOpenVerification != null -> applicantText("Complete profile verification", "Complétez la vérification du profil")
+                else -> overview.title
+            },
             textAlign = TextAlign.Center,
         )
         Text(
-            if (onOpenVerification != null) applicantText(
-                "Take the requested photos so Sequo can review your application.",
-                "Prenez les photos demandées pour que Sequo puisse examiner votre dossier.",
+            if (officeUnavailable) applicantText(
+                "Choose another office or complete verification in the app.",
+                "Choisissez une autre agence ou terminez la vérification dans l’application.",
+            ) else if (waitingForVisit) applicantText(
+                "Bring the required originals and show your visit code to Sequo staff.",
+                "Apportez les originaux demandés et présentez votre code à l’équipe Sequo.",
+            ) else if (onOpenVerification != null) applicantText(
+                "Complete verification so Sequo can review your application.",
+                "Terminez la vérification pour que Sequo puisse examiner votre dossier.",
             ) else if (actionRequired) applicantText(
                 "Read the request from Sequo below and send your reply.",
                 "Consultez la demande de Sequo ci-dessous et envoyez votre réponse.",
@@ -143,6 +161,11 @@ internal fun RiderApplicantStatusCard(
             Text(applicantText("Continue verification", "Continuer la vérification"))
         }
     }
+    if (onOpenVisit != null) {
+        SequoActionButton(onClick = onOpenVisit, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Text(applicantText("View in-person verification", "Voir la vérification en agence"))
+        }
+    }
     if (status.canAccessWorkspace) {
         SequoActionButton(onClick = onOpenWorkspace, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(if (isRefreshing) applicantText("Checking…", "Vérification…") else applicantText("Open Rider workspace", "Ouvrir l’espace livreur"))
@@ -150,7 +173,7 @@ internal fun RiderApplicantStatusCard(
     } else {
         ApplicantRefresh(isRefreshing, checkAccess, onRefresh, enabled = !busy)
     }
-    RiderApplicantReviewCards(status.reviewRequests, pending, busy, sendingRequestId, replyFailure, onReply)
+    RiderApplicantReviewCards(reviewRequests, pending, busy, sendingRequestId, replyFailure, onReply)
     if (!provisioned) {
         ApplicantPanel {
             Text(applicantText("Application progress", "Suivi de la candidature"),
@@ -163,7 +186,9 @@ internal fun RiderApplicantStatusCard(
             val reviewLabel = when {
                 approved -> applicantText("Application approved", "Candidature approuvée")
                 rejected -> applicantText("Application declined", "Candidature refusée")
-                onOpenVerification != null -> applicantText("Waiting for verification photos", "En attente des photos de vérification")
+                officeUnavailable -> applicantText("Office unavailable", "Agence indisponible")
+                waitingForVisit -> applicantText("Waiting for your visit", "En attente de votre visite")
+                onOpenVerification != null -> applicantText("Waiting for verification", "En attente de la vérification")
                 actionRequired -> applicantText("Waiting for your reply", "En attente de votre réponse")
                 else -> applicantText("Awaiting review", "En attente d’examen")
             }

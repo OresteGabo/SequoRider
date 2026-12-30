@@ -45,6 +45,8 @@ import dev.orestegabo.sequorider.core.application.RiderApplicationApi
 import dev.orestegabo.sequorider.core.application.RiderApplicationReply
 import dev.orestegabo.sequorider.core.application.RiderApplicationRequest
 import dev.orestegabo.sequorider.core.application.RiderApplicationResponse
+import dev.orestegabo.sequorider.core.application.RiderVerificationMethod
+import dev.orestegabo.sequorider.core.application.RiderVerificationMethodRequest
 import dev.orestegabo.sequorider.core.auth.AuthApiClient
 import dev.orestegabo.sequorider.core.auth.AuthApiException
 import dev.orestegabo.sequorider.core.auth.AuthRepository
@@ -170,8 +172,10 @@ import kotlinx.serialization.json.contentOrNull
 import dev.orestegabo.sequorider.platform.rememberRiderActiveMissionStore
 import dev.orestegabo.sequorider.platform.rememberRiderConnectivity
 import kotlin.time.Clock
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalUuidApi::class)
 @Composable
 fun SequoRiderShell(
     onGoogleSignIn: suspend () -> GoogleSignInResult,
@@ -213,6 +217,7 @@ fun SequoRiderShell(
     var applicantRefreshing by remember(riderSession) { mutableStateOf(false) }
     var applicantSubmitting by remember(riderSession) { mutableStateOf(false) }
     var applicantError by remember(riderSession) { mutableStateOf<RiderText?>(null) }
+    var applicantVisitProblem by remember(riderSession) { mutableStateOf<RiderText?>(null) }
     var applicantReplyId by remember(riderSession) { mutableStateOf<String?>(null) }
     var applicantReplyFailure by remember(riderSession) { mutableStateOf<Pair<String, RiderApplicantReplyProblem>?>(null) }
     val missionRepository = remember(signedInUser, riderSession, useLocalDemo) {
@@ -359,6 +364,7 @@ fun SequoRiderShell(
                     applicantProgress = status.toProgress()
                     applicantError = null
                     applicantReplyFailure = null
+                    applicantVisitProblem = null
                     if (openWorkspace && status.canAccessRiderWorkspace) {
                         val user = authRepository.restoreSavedSession()
                         if (user?.hasRiderAccess() == true) openRiderWorkspace(user)
@@ -407,6 +413,51 @@ fun SequoRiderShell(
                             }
                         }
                     }
+                }
+            } finally {
+                applicantSubmitting = false
+            }
+        }
+    }
+
+    fun changeVerificationMethod(siteId: String?) {
+        val progress = applicantProgress ?: return
+        val updatedAt = progress.updatedAt ?: return
+        if (applicantUser == null || applicantRefreshing || applicantSubmitting ||
+            progress.stage != RiderApplicantStage.PENDING || progress.inPersonVisit?.verifiedAt != null
+        ) return
+        val request = RiderVerificationMethodRequest(
+            method = if (siteId == null) RiderVerificationMethod.IN_APP else RiderVerificationMethod.IN_PERSON,
+            siteId = siteId,
+            expectedApplicationUpdatedAt = updatedAt,
+            idempotencyKey = Uuid.random().toString(),
+        )
+        applicantSubmitting = true
+        applicantVisitProblem = null
+        applicantError = null
+        workspaceScope.launch {
+            try {
+                val result = riderRequest { applicationApi.setVerificationMethod(request).toProgress() }
+                val errorCode = result.exceptionOrNull()?.let(::applicantStatusCode)
+                val latest = result.getOrNull() ?: when (errorCode) {
+                    0, 400, 409, 422, in 500..599 -> riderRequest { applicationApi.status().toProgress() }.getOrNull()
+                    else -> null
+                }
+                if (latest != null) {
+                    applicantProgress = latest
+                    val currentVisit = latest.inPersonVisit
+                    val choiceSaved = if (siteId == null) currentVisit == null
+                        else currentVisit?.site?.id == siteId && currentVisit.siteAvailable
+                    if (latest.stage != RiderApplicantStage.PENDING || choiceSaved) {
+                        return@launch
+                    }
+                }
+                applicantVisitProblem = when (errorCode) {
+                    401, 403 -> RiderText.ApplicantSignInAgain
+                    404, 405 -> RiderText.ApplicantServiceUnavailable
+                    429 -> RiderText.ApplicantTryLater
+                    400, 409, 422 -> RiderText.ApplicantVisitChanged
+                    else -> RiderText.ApplicantVisitUnconfirmed
                 }
             } finally {
                 applicantSubmitting = false
@@ -1275,6 +1326,12 @@ fun SequoRiderShell(
                 replyFailure = applicantReplyFailure,
                 onSubmit = ::submitApplication,
                 onReply = ::replyToApplicationRequest,
+                visitProblem = applicantVisitProblem?.let { appText(it) },
+                onChangeVerification = ::changeVerificationMethod,
+                onClearVisitProblem = {
+                    applicantVisitProblem = null
+                    applicantError = null
+                },
                 onRefresh = { refreshApplication() },
                 onOpenWorkspace = { refreshApplication(openWorkspace = true) },
                 onSignOut = ::exitAccount,
@@ -1897,6 +1954,8 @@ private fun RiderApplicationResponse.toProgress(): RiderApplicantProgress =
         decisionMessage = decisionMessage,
         canAccessWorkspace = canAccessRiderWorkspace,
         reviewRequests = reviewRequests,
+        verificationSites = verificationSites,
+        inPersonVisit = verification?.visit?.takeIf { verification.method == RiderVerificationMethod.IN_PERSON },
     )
 
 private fun RiderApplicantProgress.recordsReply(requestId: String): Boolean =
