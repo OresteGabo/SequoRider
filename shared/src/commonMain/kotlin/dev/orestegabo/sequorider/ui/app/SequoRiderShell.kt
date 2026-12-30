@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -89,6 +88,7 @@ import dev.orestegabo.sequorider.core.notifications.inboxMayHaveUnreadNotificati
 import dev.orestegabo.sequorider.core.payout.DemoPayoutRepository
 import dev.orestegabo.sequorider.core.payout.NetworkRiderPayoutRepository
 import dev.orestegabo.sequorider.core.payout.RiderPayoutApiClient
+import dev.orestegabo.sequorider.core.zones.RiderZonePreferencesApiClient
 import dev.orestegabo.sequorider.core.network.NetworkConfig
 import dev.orestegabo.sequorider.core.network.SequoApiException
 import dev.orestegabo.sequorider.core.network.RiderActionNeedsRetryException
@@ -161,6 +161,7 @@ import dev.orestegabo.sequorider.ui.route.HomeDeliveryProofDraft
 import dev.orestegabo.sequorider.ui.route.IncidentReportScreen
 import dev.orestegabo.sequorider.ui.route.riderMissionStep
 import dev.orestegabo.sequorider.ui.route.problemReasons
+import dev.orestegabo.sequorider.ui.zones.RiderDeliveryZonesFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -259,6 +260,10 @@ fun SequoRiderShell(
             DemoRiderNotificationsRepository(DemoRiderData.notifications)
         }
     }
+    val zonePreferencesApi = remember(riderSession, useLocalDemo) {
+        if (useLocalDemo) null else RiderZonePreferencesApiClient(riderSession)
+    }
+    DisposableEffect(zonePreferencesApi) { onDispose { zonePreferencesApi?.close() } }
     val workspaceScope = remember(missionRepository, payoutRepository, notificationsRepository) { riderWorkspaceScope(scope) }
     DisposableEffect(workspaceScope) {
         onDispose {
@@ -1432,6 +1437,7 @@ fun SequoRiderShell(
         fun openSection(section: RiderSection) {
             selectedOffer = null
             inboxOpen = false
+            zonesOpen = false
             mobileMoneyOpen = false
             if (section != RiderSection.ActiveRoute) deliveryProof = null
             if (section != RiderSection.Payout) withdrawalOpen = false
@@ -1696,18 +1702,25 @@ fun SequoRiderShell(
             return@CompositionLocalProvider
         }
 
+        if (zonesOpen && (viewingHome || viewingProfile)) {
+            RiderDeliveryZonesFlow(
+                api = zonePreferencesApi,
+                offline = networkAvailable == false,
+                onBack = { zonesOpen = false },
+                onSaved = {
+                    missionListConfirmed = false
+                    workspaceScope.launch {
+                        missionRefreshJob?.join()
+                        refreshMissions()
+                        refreshNotifications(showLoading = false)
+                    }
+                },
+                modifier = modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+            return@CompositionLocalProvider
+        }
         val goBack: () -> Unit = { backDestination?.let(::openSection) }
         RiderBackHandler(enabled = backDestination != null, onBack = goBack)
-        if (zonesOpen) {
-            AlertDialog(
-                onDismissRequest = { zonesOpen = false },
-                title = { Text(appText(RiderText.HomeZones)) },
-                text = { Text(profile.serviceZone.ifBlank { appText(RiderText.HomeZoneMissing) }) },
-                confirmButton = {
-                    TextButton(onClick = { zonesOpen = false }) { Text(appText(RiderText.Dismiss)) }
-                },
-            )
-        }
         if (homeSupportOpen) RiderSupportDialog(onClose = { homeSupportOpen = false })
 
         val colors = MaterialTheme.colorScheme
@@ -2219,6 +2232,7 @@ private fun missionActionText(error: Throwable): RiderText {
         "invalid_incident_photo" -> RiderText.IncidentPhotoRejected
         "invalid_problem_reason" -> RiderText.IncidentDetailsRequired
         "offer_unavailable" -> RiderText.OfferUnavailable
+        "courier_pickup_zone_disabled" -> RiderText.OfferPickupZoneDisabled
         "courier_capacity_exhausted" -> RiderText.WorkAtCapacity
         "merchant_pickup_not_ready" -> RiderText.MerchantPickupNotReady
         "pickup_assignment_changed" -> RiderText.DeliveryStepChanged
