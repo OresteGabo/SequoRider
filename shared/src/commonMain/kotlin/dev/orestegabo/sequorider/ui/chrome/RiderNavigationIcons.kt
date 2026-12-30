@@ -95,6 +95,44 @@ internal val riderClipboardIcon = riderOutlineIcon("Rider.Clipboard") {
     horizontalLineTo(13.4f)
 }
 
+internal val riderSolidClipboardIcon = ImageVector.Builder(
+    name = "Rider.SolidClipboard",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+    moveTo(6f, 4f)
+    horizontalLineTo(9f)
+    quadTo(9f, 2f, 11f, 2f)
+    horizontalLineTo(13f)
+    quadTo(15f, 2f, 15f, 4f)
+    horizontalLineTo(18f)
+    quadTo(20f, 4f, 20f, 6f)
+    verticalLineTo(20f)
+    quadTo(20f, 22f, 18f, 22f)
+    horizontalLineTo(6f)
+    quadTo(4f, 22f, 4f, 20f)
+    verticalLineTo(6f)
+    quadTo(4f, 4f, 6f, 4f)
+    close()
+    moveTo(9f, 6f)
+    horizontalLineTo(15f)
+    verticalLineTo(8f)
+    horizontalLineTo(9f)
+    close()
+    moveTo(8f, 11f)
+    horizontalLineTo(16f)
+    verticalLineTo(12.5f)
+    horizontalLineTo(8f)
+    close()
+    moveTo(8f, 15f)
+    horizontalLineTo(14f)
+    verticalLineTo(16.5f)
+    horizontalLineTo(8f)
+    close()
+}.build()
+
 private val parcelIcon = riderOutlineIcon("Rider.Parcel") {
     moveTo(12f, 3.2f)
     lineTo(20.3f, 7.6f)

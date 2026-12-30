@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -38,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +47,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.orestegabo.sequo.design.sequoBrandLogoPainter
 import dev.orestegabo.sequorider.feature.settings.RiderText
@@ -67,13 +70,6 @@ internal fun RiderHomeTopBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val profileLabel = appText(RiderText.NavProfile)
-    val profileName = displayName.orEmpty().trim()
-    val initials = profileName.split(' ')
-        .mapNotNull { word -> word.firstOrNull(Char::isLetter) }
-        .take(2)
-        .joinToString(separator = "")
-        .uppercase()
     var menuOpen by remember { mutableStateOf(false) }
 
     Surface(modifier = modifier.fillMaxWidth(), color = colors.surface) {
@@ -112,32 +108,7 @@ internal fun RiderHomeTopBar(
                         )
                     }
                 }
-                IconButton(
-                    onClick = onAccount,
-                    modifier = Modifier.semantics {
-                        contentDescription = if (profileName.isEmpty()) profileLabel else "$profileLabel, $profileName"
-                    },
-                ) {
-                    Surface(
-                        modifier = Modifier.size(28.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = colors.primaryContainer,
-                        contentColor = colors.onPrimaryContainer,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (initials.isEmpty()) {
-                                Icon(RiderSection.Account.navigationIcon(), contentDescription = null, modifier = Modifier.size(20.dp))
-                            } else {
-                                Text(
-                                    text = initials,
-                                    modifier = Modifier.clearAndSetSemantics {},
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                    }
-                }
+                RiderProfileButton(displayName, onAccount)
                 Text(
                     text = appText(RiderText.AppName),
                     modifier = Modifier.weight(1f).semantics { heading() },
@@ -166,11 +137,112 @@ internal fun RiderHomeTopBar(
 }
 
 @Composable
+internal fun RiderWorkspaceTopBar(
+    title: RiderText,
+    displayName: String?,
+    online: Boolean,
+    availabilityEnabled: Boolean,
+    availabilityLabel: String,
+    onAvailabilityChange: (Boolean) -> Unit,
+    notificationUnreadCount: Int,
+    onNotifications: () -> Unit,
+    onAccount: () -> Unit,
+    onHideKeyboard: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val fontScale = LocalDensity.current.fontScale
+    Surface(modifier = modifier.fillMaxWidth(), color = colors.surface) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stacked = maxWidth < 320.dp * fontScale
+            val availability: @Composable () -> Unit = {
+                RiderAvailabilityPill(
+                    online = online,
+                    enabled = availabilityEnabled,
+                    label = availabilityLabel,
+                    onToggle = onAvailabilityChange,
+                    labelMaxWidth = if (stacked) (maxWidth - 90.dp).coerceAtLeast(86.dp) else 86.dp,
+                )
+            }
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 4.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RiderProfileButton(displayName, onAccount)
+                    Text(
+                        text = appText(title),
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.primary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!stacked) availability()
+                    RiderTopBarAction(
+                        notificationUnreadCount = notificationUnreadCount,
+                        onNotifications = onNotifications,
+                        onHideKeyboard = onHideKeyboard,
+                        emphasized = false,
+                    )
+                }
+                if (stacked) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.CenterEnd) {
+                        availability()
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RiderProfileButton(displayName: String?, onAccount: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val profileLabel = appText(RiderText.NavProfile)
+    val profileName = displayName.orEmpty().trim()
+    val initials = profileName.split(' ')
+        .mapNotNull { word -> word.firstOrNull(Char::isLetter) }
+        .take(2)
+        .joinToString(separator = "")
+        .uppercase()
+    IconButton(
+        onClick = onAccount,
+        modifier = Modifier.semantics {
+            contentDescription = if (profileName.isEmpty()) profileLabel else "$profileLabel, $profileName"
+        },
+    ) {
+        Surface(
+            modifier = Modifier.size(28.dp),
+            shape = RoundedCornerShape(8.dp),
+            color = colors.primaryContainer,
+            contentColor = colors.onPrimaryContainer,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (initials.isEmpty()) {
+                    Icon(RiderSection.Account.navigationIcon(), contentDescription = null, modifier = Modifier.size(20.dp))
+                } else {
+                    Text(
+                        text = initials,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RiderAvailabilityPill(
     online: Boolean,
     enabled: Boolean,
     label: String,
     onToggle: (Boolean) -> Unit,
+    labelMaxWidth: Dp = 86.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val thumbOffset by animateDpAsState(if (online) 12.dp else 0.dp, label = "availability thumb")
@@ -196,7 +268,7 @@ private fun RiderAvailabilityPill(
             Box(Modifier.size(8.dp).background(if (online) colors.primary else colors.outline, CircleShape))
             Text(
                 text = label,
-                modifier = Modifier.widthIn(max = 86.dp),
+                modifier = Modifier.widthIn(max = labelMaxWidth),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = if (online) colors.onPrimaryContainer else colors.onSurfaceVariant,

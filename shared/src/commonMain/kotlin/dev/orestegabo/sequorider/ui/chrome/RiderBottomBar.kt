@@ -1,14 +1,11 @@
 package dev.orestegabo.sequorider.ui.chrome
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -44,7 +40,7 @@ internal enum class RiderBottomBarAppearance {
     Standard,
     Home,
     Offers,
-    ActiveMissions,
+    Workspace,
     SectionPill,
     RelayDeposit,
 }
@@ -70,7 +66,7 @@ internal fun RiderBottomBar(
         RiderSection.ActiveRoute, RiderSection.History -> RiderSection.Missions
         else -> currentSection
     }
-    val hasIndicator = appearance == RiderBottomBarAppearance.ActiveMissions
+    val workspaceStyle = appearance == RiderBottomBarAppearance.Workspace
     val usesPill = standard || appearance == RiderBottomBarAppearance.Offers || appearance == RiderBottomBarAppearance.SectionPill
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -115,15 +111,9 @@ internal fun RiderBottomBar(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (hasIndicator) {
-                                Spacer(
-                                    Modifier.fillMaxWidth(0.7f).height(3.dp)
-                                        .background(if (selected) colors.primary else Color.Transparent, RoundedCornerShape(2.dp)),
-                                )
-                            }
                             Surface(
                                 modifier = Modifier
-                                    .padding(top = if (standard || hasIndicator) 0.dp else 10.dp)
+                                    .padding(top = if (standard) 0.dp else 10.dp)
                                     .size(width = if (standard) 52.dp else 56.dp, height = if (standard) 30.dp else 32.dp),
                                 shape = RoundedCornerShape(if (standard) 12.dp else 14.dp),
                                 color = if (selected && usesPill) colors.primaryContainer else colors.surface,
@@ -132,7 +122,8 @@ internal fun RiderBottomBar(
                                 Box(contentAlignment = Alignment.Center) {
                                     val icon = when {
                                         homeStyle && section == RiderSection.Home && selected -> riderSolidHomeIcon
-                                        homeStyle && section == RiderSection.Missions -> riderClipboardIcon
+                                        workspaceStyle && section == RiderSection.Missions && selected -> riderSolidClipboardIcon
+                                        (homeStyle || workspaceStyle) && section == RiderSection.Missions -> riderClipboardIcon
                                         selected && !usesPill && section == RiderSection.Missions -> riderSolidParcelIcon
                                         else -> section.navigationIcon()
                                     }
@@ -171,7 +162,7 @@ internal fun RiderSection.label(): String = when (this) {
 @Composable
 private fun RiderSection.navigationLabel(compact: Boolean): String = when (this) {
     RiderSection.Home -> label()
-    RiderSection.Missions -> appText(if (compact) RiderText.NavWork else RiderText.NavMissions)
+    RiderSection.Missions -> appText(RiderText.NavMissions)
     RiderSection.ActiveRoute -> appText(RiderText.NavRoute)
     RiderSection.History -> appText(if (compact) RiderText.NavLog else RiderText.NavHistory)
     RiderSection.Payout -> appText(if (compact) RiderText.NavPay else RiderText.NavPayouts)

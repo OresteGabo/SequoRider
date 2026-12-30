@@ -5,12 +5,16 @@ import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.model.DemoRiderData
 import dev.orestegabo.sequorider.model.MissionDestinationType
 import dev.orestegabo.sequorider.model.MissionStatus
+import dev.orestegabo.sequorider.model.PayoutEntryStatus
+import dev.orestegabo.sequorider.model.PayoutHistoryItem
 import dev.orestegabo.sequorider.model.RiderIncident
 import dev.orestegabo.sequorider.model.RiderIncidentAction
 import dev.orestegabo.sequorider.model.RiderParcelHolder
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.ui.history.RiderHistoryOutcome
+import dev.orestegabo.sequorider.ui.history.historyEarningsByMission
 import dev.orestegabo.sequorider.ui.history.historyEntries
+import dev.orestegabo.sequorider.ui.history.lomeDay
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -66,6 +70,52 @@ class RiderHistoryTest {
         assertEquals(RiderText.HistoryCancelledAt, entries.last().timeLabel)
         assertEquals(listOf(assigned.id, issue.id, heldCancellation.id), missions.filter { it.isInProgress() }.map { it.id })
         assertTrue(relay.confirmsAcceptance(relay.id))
+    }
+
+    @Test
+    fun groupsHistoryByLomeDayAndKeepsFallbackDatesOutOfCompletionCounts() {
+        val delivery = assigned.copy(
+            id = "daily-delivery",
+            code = "DELIVERY-02",
+            publicReference = "a19277c7-0670-47a2-8980-87a22a1d2b03",
+            status = MissionStatus.DELIVERED_TO_CUSTOMER,
+            deliveredAt = "2026-12-11T00:30:00+02:00",
+        )
+        val legacy = delivery.copy(id = "legacy-delivery", deliveredAt = null, createdAt = "2026-12-11T12:15:00Z")
+        val entries = listOf(delivery, legacy).historyEntries()
+
+        assertEquals(listOf("2026-12-11", "2026-12-10"), entries.groupBy { it.time?.lomeDay() }.keys.toList())
+        assertNull(entries.first().completedAt)
+        assertEquals("2026-12-10", entries.last().completedAt?.lomeDay())
+        assertEquals("DELIVERY-02", entries.last().reference)
+    }
+
+    @Test
+    fun showsOnlySignedCourierLedgerAmountsNetOfCorrectionsAndDuplicates() {
+        val credit = PayoutHistoryItem(
+            id = "recorded-credit",
+            missionId = "completed-mission",
+            amountCfa = 1500,
+            payableAmountCfa = 1500,
+            status = PayoutEntryStatus.AVAILABLE,
+            payableToRider = true,
+            description = "",
+            createdAt = "2026-12-10T07:00:00Z",
+            account = "CourierPayable",
+            direction = "Credit",
+        )
+        val correction = credit.copy(
+            id = "recorded-correction",
+            payableAmountCfa = 300,
+            status = PayoutEntryStatus.CORRECTED,
+            direction = "Debit",
+        )
+        val wrongAccount = credit.copy(id = "wrong-account", account = "PlatformRevenue")
+        val missingDirection = credit.copy(id = "missing-direction", direction = null)
+        val onHold = credit.copy(id = "hold", status = PayoutEntryStatus.ON_HOLD)
+        val records = listOf(credit, credit, correction, wrongAccount, missingDirection, onHold)
+
+        assertEquals(mapOf("completed-mission" to 1200L), records.historyEarningsByMission())
     }
 
     @Test

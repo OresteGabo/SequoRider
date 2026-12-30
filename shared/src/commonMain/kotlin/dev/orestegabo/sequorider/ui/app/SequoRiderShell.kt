@@ -34,6 +34,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -118,12 +122,15 @@ import dev.orestegabo.sequorider.ui.chrome.RiderBottomBar
 import dev.orestegabo.sequorider.ui.chrome.RiderBottomBarAppearance
 import dev.orestegabo.sequorider.ui.chrome.RiderHomeTopBar
 import dev.orestegabo.sequorider.ui.chrome.RiderTopBar
+import dev.orestegabo.sequorider.ui.chrome.RiderWorkspaceTopBar
 import dev.orestegabo.sequorider.ui.chrome.label
 import dev.orestegabo.sequorider.ui.history.HistoryScreen
+import dev.orestegabo.sequorider.ui.history.historyEntries
 import dev.orestegabo.sequorider.ui.home.RiderHomeScreen
 import dev.orestegabo.sequorider.ui.home.RiderHomeStatus
 import dev.orestegabo.sequorider.ui.home.riderHomeOverview
-import dev.orestegabo.sequorider.ui.missions.MissionFilter
+import dev.orestegabo.sequorider.ui.missions.CoursesTab
+import dev.orestegabo.sequorider.ui.missions.CoursesTabs
 import dev.orestegabo.sequorider.ui.missions.MissionOfferScreen
 import dev.orestegabo.sequorider.ui.missions.MissionsScreen
 import dev.orestegabo.sequorider.ui.navigation.RiderBackHandler
@@ -241,7 +248,7 @@ fun SequoRiderShell(
     var zonesOpen by remember(missionRepository) { mutableStateOf(false) }
     var offlinePilotOpen by remember { mutableStateOf(false) }
     var homeSupportOpen by remember(missionRepository) { mutableStateOf(false) }
-    var chosenMissionFilter by remember(signedInUser?.id, useLocalDemo) { mutableStateOf<MissionFilter?>(null) }
+    var coursesTab by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(CoursesTab.InProgress) }
     var missionRefreshJob by remember(missionRepository) { mutableStateOf<Job?>(null) }
     var missionsLoading by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
     var missionsAccessDenied by remember(signedInUser?.id, useLocalDemo) { mutableStateOf(false) }
@@ -446,6 +453,7 @@ fun SequoRiderShell(
     fun openConfirmedAssignment(assignment: RiderMission, attempt: OfferAcceptanceAttempt) {
         if (currentSection == RiderSection.Missions && selectedOffer == attempt.offerSelection) {
             selectActiveRoute(assignment)
+            coursesTab = CoursesTab.InProgress
             selectedOffer = null
             missionActionError = null
             currentSection = RiderSection.ActiveRoute
@@ -583,6 +591,12 @@ fun SequoRiderShell(
     }
 
     fun refreshPayout() { payoutRefresh++ }
+
+    fun refreshEarningsAndTrips() {
+        availabilityWriteFailed = false
+        refreshMissions()
+        refreshPayout()
+    }
 
     fun refreshNotifications(
         showLoading: Boolean = true,
@@ -816,13 +830,16 @@ fun SequoRiderShell(
     }
 
     val viewingHome = currentSection == RiderSection.Home
-    val viewingEarnings = courierWorkspace && (viewingHome || currentSection == RiderSection.Payout)
-    var homeNow by remember { mutableStateOf(Clock.System.now()) }
-    LaunchedEffect(lifecycle, viewingHome, signedInUser?.id, courierWorkspace) {
-        if (!viewingHome || !courierWorkspace) return@LaunchedEffect
+    val viewingCourses = currentSection == RiderSection.Missions && selectedOffer == null
+    val viewingPayout = currentSection == RiderSection.Payout
+    val viewingHistory = currentSection == RiderSection.History || (viewingCourses && coursesTab == CoursesTab.Completed)
+    val viewingEarnings = courierWorkspace && (viewingHome || viewingHistory || viewingPayout)
+    var activityNow by remember { mutableStateOf(Clock.System.now()) }
+    LaunchedEffect(lifecycle, viewingEarnings, signedInUser?.id) {
+        if (!viewingEarnings) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (isActive) {
-                homeNow = Clock.System.now()
+                activityNow = Clock.System.now()
                 delay(30_000L)
             }
         }
@@ -861,11 +878,6 @@ fun SequoRiderShell(
 
     val viewingOffer = currentSection == RiderSection.Missions && selectedOffer != null
     val confirmedDecline = declinedOffer?.takeIf { viewingOffer && it.selection == selectedOffer }
-    val missionFilter = chosenMissionFilter ?: if (!missionsAccessDenied && missions.any { it.isInProgress() }) {
-        MissionFilter.InProgress
-    } else {
-        MissionFilter.Offers
-    }
     val detailSummary = when {
         missionsAccessDenied -> null
         viewingOffer && !missionsOffline && confirmedDecline == null -> missions.firstOrNull { it.matchesOffer(selectedOffer) }
@@ -1213,11 +1225,22 @@ fun SequoRiderShell(
             if (trackedProblem?.missionId != mission.id || releasedAssignment != null) trackedProblem = null
             releasedAssignment = null
             selectActiveRoute(mission)
+            coursesTab = CoursesTab.InProgress
             openSection(RiderSection.ActiveRoute)
         }
         fun homeRoute(): RiderMission? =
             missions.routeSummaryFor(selectedMissionId)?.takeIf(RiderMission::isInProgress)
                 ?: missions.firstOrNull(RiderMission::isInProgress)
+
+        fun openActiveRoute() {
+            val route = homeRoute()
+            if (route != null) {
+                openRoute(route)
+            } else {
+                coursesTab = CoursesTab.InProgress
+                openSection(RiderSection.Missions)
+            }
+        }
 
         val goBack: () -> Unit = { backDestination?.let(::openSection) }
         RiderBackHandler(enabled = backDestination != null, onBack = goBack)
@@ -1237,6 +1260,40 @@ fun SequoRiderShell(
         val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val focusManager = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
+        val hideKeyboard: (() -> Unit)? = if (keyboardVisible) {
+            {
+                focusManager.clearFocus()
+                keyboard?.hide()
+            }
+        } else null
+        val availabilityLabel = when {
+            availabilityWriteInProgress -> RiderText.HomeAvailabilityUpdating
+            missionsOffline || networkAvailable == false -> RiderText.HomeOffline
+            workAvailability?.reason == RiderWorkBlockReason.PAUSED -> RiderText.WorkUnavailable
+            workAvailability?.reason == RiderWorkBlockReason.SELF_PAUSED -> RiderText.HomeOffersPaused
+            workAvailability?.canTakeNewWork == true || workAvailability?.reason == RiderWorkBlockReason.AT_CAPACITY -> RiderText.HomeOnline
+            workAvailability != null -> RiderText.WorkUnavailable
+            else -> RiderText.HomeAvailabilityUnknown
+        }
+        val canChangeAvailability = workAvailability?.canChangeAvailability == true && !availabilityWriteInProgress &&
+            !missionsAccessDenied && !missionsOffline && networkAvailable != false
+        val offersEnabled = workAvailability?.availableForOffers ?: (workAvailability?.canTakeNewWork == true)
+        val payoutHistoryKnown = payoutSummary != null && !payoutOffline && !payoutAccessDenied
+        val courseHistory: @Composable () -> Unit = {
+            HistoryScreen(
+                missions = missions,
+                localMode = useLocalDemo,
+                isLoading = missionsLoading || (!missionListConfirmed && !missionsOffline),
+                isOffline = missionsOffline,
+                accessDenied = missionsAccessDenied,
+                payoutHistory = payoutHistory,
+                payoutHistoryKnown = payoutHistoryKnown,
+                now = activityNow,
+                onRefresh = ::refreshEarningsAndTrips,
+                onRetry = ::refreshEarningsAndTrips,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         Scaffold(
             modifier = modifier.fillMaxSize().background(colors.background)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -1244,38 +1301,35 @@ fun SequoRiderShell(
             // The header and navigation own their vertical insets, as in Sequo.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                Box(Modifier.statusBarsPadding()) {
+                val workspaceHeader = viewingCourses
+                val headerBackground = if (workspaceHeader) Modifier.background(colors.surface) else Modifier
+                Box(headerBackground.statusBarsPadding()) {
                     if (viewingHome) {
-                        val availabilityLabel = when {
-                            availabilityWriteInProgress -> RiderText.HomeAvailabilityUpdating
-                            missionsOffline || networkAvailable == false -> RiderText.HomeOffline
-                            workAvailability?.reason == RiderWorkBlockReason.PAUSED -> RiderText.WorkUnavailable
-                            workAvailability?.reason == RiderWorkBlockReason.SELF_PAUSED -> RiderText.HomeOffersPaused
-                            workAvailability?.canTakeNewWork == true || workAvailability?.reason == RiderWorkBlockReason.AT_CAPACITY -> RiderText.HomeOnline
-                            workAvailability != null -> RiderText.WorkUnavailable
-                            else -> RiderText.HomeAvailabilityUnknown
-                        }
                         RiderHomeTopBar(
                             displayName = profile.displayName,
-                            online = workAvailability?.availableForOffers ?: (workAvailability?.canTakeNewWork == true),
-                            availabilityEnabled = workAvailability?.canChangeAvailability == true && !availabilityWriteInProgress &&
-                                !missionsOffline && networkAvailable != false,
+                            online = offersEnabled,
+                            availabilityEnabled = canChangeAvailability,
                             availabilityLabel = appText(availabilityLabel),
                             onAvailabilityChange = ::setOfferAvailability,
                             notificationUnreadCount = notifications.count { it.showsUnreadBadge },
                             onNotifications = ::openNotifications,
                             onAccount = { openSection(RiderSection.Account) },
-                            onActiveRoute = {
-                                val route = homeRoute()
-                                if (route != null) {
-                                    openRoute(route)
-                                } else {
-                                    chosenMissionFilter = MissionFilter.InProgress
-                                    openSection(RiderSection.Missions)
-                                }
-                            },
+                            onActiveRoute = ::openActiveRoute,
                             onHistory = ::openHistory,
                             onOfflinePilot = { offlinePilotOpen = true },
+                        )
+                    } else if (workspaceHeader) {
+                        RiderWorkspaceTopBar(
+                            title = RiderText.CoursesTitle,
+                            displayName = profile.displayName,
+                            online = offersEnabled && !missionsOffline && networkAvailable != false,
+                            availabilityEnabled = canChangeAvailability,
+                            availabilityLabel = appText(availabilityLabel),
+                            onAvailabilityChange = ::setOfferAvailability,
+                            notificationUnreadCount = notifications.count { it.showsUnreadBadge },
+                            onNotifications = ::openNotifications,
+                            onAccount = { openSection(RiderSection.Account) },
+                            onHideKeyboard = hideKeyboard,
                         )
                     } else {
                         RiderTopBar(
@@ -1286,12 +1340,7 @@ fun SequoRiderShell(
                             activeRoute = currentSection == RiderSection.ActiveRoute,
                             history = currentSection == RiderSection.History,
                             notificationUnreadCount = notifications.count { it.showsUnreadBadge },
-                            onHideKeyboard = if (keyboardVisible) {
-                                {
-                                    focusManager.clearFocus()
-                                    keyboard?.hide()
-                                }
-                            } else null,
+                            onHideKeyboard = hideKeyboard,
                             onNotifications = ::openNotifications,
                         ) {
                             if (!keyboardVisible && !showOfferLayout && useLocalDemo && currentSection != RiderSection.Account) {
@@ -1315,9 +1364,8 @@ fun SequoRiderShell(
                             if (relayDeposit) RiderBottomBarAppearance.RelayDeposit else RiderBottomBarAppearance.SectionPill
                         }
                         currentSection == RiderSection.History -> RiderBottomBarAppearance.SectionPill
-                        currentSection != RiderSection.Missions -> RiderBottomBarAppearance.Standard
-                        missionFilter == MissionFilter.InProgress -> RiderBottomBarAppearance.ActiveMissions
-                        else -> RiderBottomBarAppearance.Offers
+                        viewingCourses -> RiderBottomBarAppearance.Workspace
+                        else -> RiderBottomBarAppearance.Standard
                     }
                     RiderBottomBar(
                         currentSection = currentSection,
@@ -1337,8 +1385,8 @@ fun SequoRiderShell(
                     when (currentSection) {
                         RiderSection.Home -> {
                             val missionListKnown = missionListConfirmed && !missionsAccessDenied && !missionsOffline
-                            val overview = remember(missions, missionListKnown, payoutSummary, payoutHistory, homeNow) {
-                                riderHomeOverview(missions, missionListKnown, payoutSummary, payoutHistory, homeNow)
+                            val overview = remember(missions, missionListKnown, payoutSummary, payoutHistory, activityNow) {
+                                riderHomeOverview(missions, missionListKnown, payoutSummary, payoutHistory, activityNow)
                             }
                             val offer = missions.firstOrNull {
                                 it.status == MissionStatus.OFFERED_TO_COURIER && missionListKnown &&
@@ -1399,27 +1447,60 @@ fun SequoRiderShell(
                                     .takeUnless { type -> type == appText(RiderText.NotAvailableYet) }
                             },
                             onBackToMissions = { openSection(RiderSection.Missions) },
-                        ) else MissionsScreen(
-                            missions = missions,
-                            workAvailability = workAvailability,
-                            isListConfirmed = missionListConfirmed,
-                            localMode = useLocalDemo,
-                            isLoading = missionsLoading,
-                            isOffline = missionsOffline,
-                            accessDenied = missionsAccessDenied,
-                            actionInProgressMissionId = missionActionInProgressId,
-                            actionErrorText = missionActionError,
-                            actionStatusText = missionActionStatus,
-                            selectedFilter = missionFilter,
-                            onFilterSelected = { chosenMissionFilter = it },
-                            onRefresh = { refreshMissions() },
-                            onRetry = { refreshMissions() },
-                            onAcceptMission = ::acceptMission,
-                            onOfferClick = ::openOffer,
-                            onRouteClick = ::openRoute,
-                            onHistory = ::openHistory,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        ) else {
+                            val counts = remember(missions, missionListConfirmed, missionsAccessDenied) {
+                                if (missionListConfirmed && !missionsAccessDenied) {
+                                    missions.count { it.isInProgress() } to missions.historyEntries().size
+                                } else null
+                            }
+                            CoursesTabs(
+                                selectedTab = coursesTab,
+                                activeCount = counts?.first,
+                                completedCount = counts?.second,
+                                onTabSelected = {
+                                    if (coursesTab != it) {
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        coursesTab = it
+                                    }
+                                },
+                            )
+                            if (availabilityWriteFailed) {
+                                Text(
+                                    appText(RiderText.HomeAvailabilityError),
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp)
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                    color = colors.error,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            Box(Modifier.weight(1f)) {
+                                when (coursesTab) {
+                                    CoursesTab.InProgress -> MissionsScreen(
+                                        missions = missions,
+                                        workAvailability = workAvailability,
+                                        isListConfirmed = missionListConfirmed,
+                                        localMode = useLocalDemo,
+                                        isLoading = missionsLoading,
+                                        isOffline = missionsOffline,
+                                        accessDenied = missionsAccessDenied,
+                                        actionInProgressMissionId = missionActionInProgressId,
+                                        actionErrorText = missionActionError,
+                                        actionStatusText = missionActionStatus,
+                                        onRefresh = {
+                                            availabilityWriteFailed = false
+                                            refreshMissions()
+                                        },
+                                        onAcceptMission = ::acceptMission,
+                                        onOfferClick = ::openOffer,
+                                        onRouteClick = ::openRoute,
+                                        onHome = { openSection(RiderSection.Home) },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    CoursesTab.Completed -> courseHistory()
+                                }
+                            }
+                        }
                         RiderSection.ActiveRoute -> ActiveRouteScreen(
                             mission = detailMission,
                             cachedRoute = cachedRoute,
@@ -1470,16 +1551,7 @@ fun SequoRiderShell(
                             onCancelMission = ::cancelMission,
                             modifier = Modifier.fillMaxSize(),
                         )
-                        RiderSection.History -> HistoryScreen(
-                            missions = missions,
-                            localMode = useLocalDemo,
-                            isLoading = missionsLoading || (!missionListConfirmed && !missionsOffline),
-                            isOffline = missionsOffline,
-                            accessDenied = missionsAccessDenied,
-                            onRefresh = { refreshMissions() },
-                            onRetry = { refreshMissions() },
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        RiderSection.History -> courseHistory()
                         RiderSection.Payout -> PayoutScreen(
                             summary = payoutSummary,
                             history = payoutHistory,
