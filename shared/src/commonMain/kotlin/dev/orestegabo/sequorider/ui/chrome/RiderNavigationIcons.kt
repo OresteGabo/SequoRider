@@ -255,6 +255,50 @@ private val walletIcon = riderOutlineIcon("Rider.Wallet") {
     horizontalLineTo(17.5f)
 }
 
+internal val riderSolidWalletIcon = ImageVector.Builder(
+    name = "Rider.SolidWallet",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+    moveTo(4.7f, 5.2f)
+    lineTo(15.7f, 2.8f)
+    quadTo(17.5f, 2.4f, 18f, 4.3f)
+    lineTo(18.2f, 5.2f)
+    close()
+    moveTo(5.5f, 6.8f)
+    horizontalLineTo(18.5f)
+    quadTo(20.8f, 6.8f, 20.8f, 9.1f)
+    verticalLineTo(10f)
+    horizontalLineTo(17.1f)
+    curveTo(15.2f, 10f, 13.9f, 11.5f, 13.9f, 13.3f)
+    curveTo(13.9f, 15.1f, 15.2f, 16.6f, 17.1f, 16.6f)
+    horizontalLineTo(20.8f)
+    verticalLineTo(18.3f)
+    quadTo(20.8f, 20.6f, 18.5f, 20.6f)
+    horizontalLineTo(5.5f)
+    quadTo(3.2f, 20.6f, 3.2f, 18.3f)
+    verticalLineTo(9.1f)
+    quadTo(3.2f, 6.8f, 5.5f, 6.8f)
+    close()
+    moveTo(17.2f, 11.3f)
+    horizontalLineTo(20.8f)
+    quadTo(21.7f, 11.3f, 21.7f, 12.2f)
+    verticalLineTo(14.4f)
+    quadTo(21.7f, 15.3f, 20.8f, 15.3f)
+    horizontalLineTo(17.2f)
+    curveTo(16.1f, 15.3f, 15.2f, 14.5f, 15.2f, 13.3f)
+    curveTo(15.2f, 12.1f, 16.1f, 11.3f, 17.2f, 11.3f)
+    close()
+    moveTo(18.2f, 13.3f)
+    quadTo(18.2f, 12.5f, 17.4f, 12.5f)
+    quadTo(16.6f, 12.5f, 16.6f, 13.3f)
+    quadTo(16.6f, 14.1f, 17.4f, 14.1f)
+    quadTo(18.2f, 14.1f, 18.2f, 13.3f)
+    close()
+}.build()
+
 private val accountIcon = riderOutlineIcon("Rider.Account") {
     moveTo(15.7f, 7.8f)
     curveTo(15.7f, 9.8f, 14.1f, 11.4f, 12f, 11.4f)

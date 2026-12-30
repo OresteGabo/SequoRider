@@ -1301,7 +1301,7 @@ fun SequoRiderShell(
             // The header and navigation own their vertical insets, as in Sequo.
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-                val workspaceHeader = viewingCourses
+                val workspaceHeader = viewingCourses || viewingPayout
                 val headerBackground = if (workspaceHeader) Modifier.background(colors.surface) else Modifier
                 Box(headerBackground.statusBarsPadding()) {
                     if (viewingHome) {
@@ -1320,7 +1320,7 @@ fun SequoRiderShell(
                         )
                     } else if (workspaceHeader) {
                         RiderWorkspaceTopBar(
-                            title = RiderText.CoursesTitle,
+                            title = if (viewingPayout) RiderText.EarningsTitle else RiderText.CoursesTitle,
                             displayName = profile.displayName,
                             online = offersEnabled && !missionsOffline && networkAvailable != false,
                             availabilityEnabled = canChangeAvailability,
@@ -1364,7 +1364,7 @@ fun SequoRiderShell(
                             if (relayDeposit) RiderBottomBarAppearance.RelayDeposit else RiderBottomBarAppearance.SectionPill
                         }
                         currentSection == RiderSection.History -> RiderBottomBarAppearance.SectionPill
-                        viewingCourses -> RiderBottomBarAppearance.Workspace
+                        viewingCourses || viewingPayout -> RiderBottomBarAppearance.Workspace
                         else -> RiderBottomBarAppearance.Standard
                     }
                     RiderBottomBar(
@@ -1559,9 +1559,13 @@ fun SequoRiderShell(
                             accessDenied = payoutAccessDenied,
                             isDemo = useLocalDemo,
                             isOffline = payoutOffline,
-                            onRefresh = { refreshPayout() },
-                            onRetry = { refreshPayout() },
+                            onRefresh = ::refreshEarningsAndTrips,
+                            onRetry = ::refreshEarningsAndTrips,
                             modifier = Modifier.fillMaxSize(),
+                            missions = missions,
+                            missionListKnown = missionListConfirmed && !missionsOffline && !missionsAccessDenied,
+                            availabilityWriteFailed = availabilityWriteFailed,
+                            now = activityNow,
                         )
                         RiderSection.Account -> AccountSettingsScreen(
                             profile = profile,
