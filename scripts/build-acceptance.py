@@ -105,7 +105,7 @@ def main():
                 google_configuration = "staging clients configured"
             if device_archive and not args.unsigned_archive and not configured:
                 parser.error("A signed staging archive requires the staging iOS and Web Google client IDs.")
-        info["CFBundleDisplayName"] = f"SequoRider [{args.environment}]"
+        info["CFBundleDisplayName"] = "SequoRider"
         fixture_info = output / "Acceptance-Info.plist"
         fixture_info.write_bytes(plistlib.dumps(info))
         app_id = "dev.orestegabo.sequorider.SequoRider." + suffix

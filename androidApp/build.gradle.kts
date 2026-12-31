@@ -46,7 +46,6 @@ android {
         versionCode = 1
         versionName = "1.0"
         resValue("string", "google_staging_server_client_id", stagingGoogleClientId)
-        manifestPlaceholders["sequoAppLabel"] = if (sequoAcceptance) "SequoRider [$sequoEnvironment]" else "SequoRider"
         manifestPlaceholders["sequoCleartextAllowed"] = "false"
     }
     packaging {
