@@ -1,6 +1,9 @@
 package dev.orestegabo.sequorider.model
 
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 enum class RiderSection {
     Home,
@@ -349,7 +352,12 @@ data class RiderNotificationPreference(
 fun Int.formatCfa(): String = "$this FCFA"
 
 object DemoRiderData {
-    private val demoCompletionTime = Clock.System.now().toString()
+    private val previewNow = Clock.System.now()
+    private val completedDeliveries = listOf(
+        completedDelivery("0998", "Boulangerie du Port", "Tokoin", "Ablogamé", 850, previewNow - 25.minutes),
+        completedDelivery("0996", "Marché d’Assigamé", "Assigamé", "Bè", 1_100, previewNow - 62.minutes),
+        completedDelivery("0995", "Les Saveurs de Lomé", "Dékon", "Tokoin", 700, previewNow - 1.days),
+    )
 
     val profile = RiderProfile(
         riderId = "demo-rider",
@@ -417,33 +425,6 @@ object DemoRiderData {
             customerDeliveryNote = "Customer prefers one consolidated package.",
         ),
         RiderMission(
-            id = "mission-0998",
-            code = "SR-0998",
-            orderId = "order-0998",
-            merchantSubOrderId = "sub-order-0998",
-            courierId = "demo-rider",
-            serviceType = MissionServiceType.STANDARD,
-            destinationType = MissionDestinationType.CUSTOMER_ADDRESS,
-            status = MissionStatus.DELIVERED_TO_CUSTOMER,
-            pickupStops = listOf(PickupStop("pickup-0998", "Pharmacie Centrale", "Tokoin", "sub-order-0998", completed = true)),
-            dropoffStop = DropoffStop("dropoff-0998", MissionDestinationType.CUSTOMER_ADDRESS, "Customer handoff", "Ablogame", completed = true),
-            routeStops = emptyList(),
-            proofRequirements = listOf(ProofRequirement.CUSTOMER_DELIVERY_PROOF),
-            pickupName = "Pharmacie Centrale",
-            pickupArea = "Tokoin",
-            dropoffArea = "Ablogame",
-            packageCount = 1,
-            distanceKm = "3.1 km",
-            etaMinutes = 0,
-            expectedPayoutCfa = 500,
-            customerDeliveryFeeCfa = 500,
-            shortfallCfa = 0,
-            slaLabel = "Completed",
-            deliveredAt = demoCompletionTime,
-            createdAt = "local-demo",
-            updatedAt = "local-demo",
-        ),
-        RiderMission(
             id = "mission-0997",
             code = "SR-0997",
             orderId = "order-0997",
@@ -466,11 +447,46 @@ object DemoRiderData {
             customerDeliveryFeeCfa = 400,
             shortfallCfa = 250,
             slaLabel = "Support review",
-            pickupAt = "local-demo",
+            pickupAt = (previewNow - 35.minutes).toString(),
             problemMetadata = "Customer unavailable",
-            createdAt = "local-demo",
-            updatedAt = "local-demo",
+            createdAt = (previewNow - 50.minutes).toString(),
+            updatedAt = (previewNow - 14.minutes).toString(),
         ),
+    ) + completedDeliveries
+
+    private fun completedDelivery(
+        reference: String,
+        seller: String,
+        pickupArea: String,
+        deliveryArea: String,
+        earningsCfa: Int,
+        deliveredAt: Instant,
+    ) = RiderMission(
+        id = "mission-$reference",
+        code = "SR-$reference",
+        orderId = "order-$reference",
+        merchantSubOrderId = "sub-order-$reference",
+        courierId = "demo-rider",
+        serviceType = MissionServiceType.STANDARD,
+        destinationType = MissionDestinationType.CUSTOMER_ADDRESS,
+        status = MissionStatus.DELIVERED_TO_CUSTOMER,
+        pickupStops = listOf(PickupStop("pickup-$reference", seller, pickupArea, "sub-order-$reference", completed = true)),
+        dropoffStop = DropoffStop("dropoff-$reference", MissionDestinationType.CUSTOMER_ADDRESS, deliveryArea, deliveryArea, completed = true),
+        routeStops = emptyList(),
+        proofRequirements = listOf(ProofRequirement.CUSTOMER_DELIVERY_PROOF),
+        pickupName = seller,
+        pickupArea = pickupArea,
+        dropoffArea = deliveryArea,
+        packageCount = 1,
+        distanceKm = "3.1 km",
+        etaMinutes = 0,
+        expectedPayoutCfa = earningsCfa,
+        customerDeliveryFeeCfa = earningsCfa,
+        shortfallCfa = 0,
+        slaLabel = "Completed",
+        deliveredAt = deliveredAt.toString(),
+        createdAt = (deliveredAt - 35.minutes).toString(),
+        updatedAt = deliveredAt.toString(),
     )
 
     val notifications = listOf(
@@ -525,38 +541,32 @@ object DemoRiderData {
         ),
     )
 
-    val payoutSummary = PayoutSummary(
-        availableCfa = 8_500,
-        pendingReviewCfa = 1_800,
-        onHoldCfa = 0,
-        lastPayoutCfa = 12_000,
-        status = PayoutStatus.Available,
-        historyCount = 2,
-        message = "Local payout preview.",
-    )
-
-    val payoutHistory = listOf(
+    val payoutHistory = completedDeliveries.map { mission ->
+        val earningsCfa = requireNotNull(mission.expectedPayoutCfa)
         PayoutHistoryItem(
-            id = "demo-payout-1",
-            missionId = "mission-0998",
-            amountCfa = 500,
-            payableAmountCfa = 500,
+            id = "preview-earnings-${mission.code}",
+            missionId = mission.id,
+            amountCfa = earningsCfa,
+            payableAmountCfa = earningsCfa,
             status = PayoutEntryStatus.AVAILABLE,
             payableToRider = true,
             description = "Completed customer delivery.",
-            createdAt = demoCompletionTime,
+            createdAt = requireNotNull(mission.deliveredAt),
             account = "CourierPayable",
             direction = "Credit",
-        ),
-        PayoutHistoryItem(
-            id = "demo-payout-2",
-            missionId = "mission-0997",
-            amountCfa = 650,
-            payableAmountCfa = 0,
-            status = PayoutEntryStatus.ON_HOLD,
-            payableToRider = false,
-            description = "Problem reported; support review required.",
-            createdAt = "local-demo",
-        ),
+            missionReference = mission.code,
+        )
+    }
+
+    private val recordedEarningsCfa = payoutHistory.sumOf(PayoutHistoryItem::payableAmountCfa)
+
+    val payoutSummary = PayoutSummary(
+        availableCfa = recordedEarningsCfa,
+        pendingReviewCfa = 0,
+        onHoldCfa = 0,
+        status = PayoutStatus.Available,
+        historyCount = payoutHistory.size,
+        earnedTotalCfa = recordedEarningsCfa,
+        settledMissionCount = completedDeliveries.size,
     )
 }

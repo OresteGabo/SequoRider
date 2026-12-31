@@ -1,6 +1,7 @@
 package dev.orestegabo.sequorider.core.missions
 
 import dev.orestegabo.sequorider.model.DemoRiderData
+import kotlin.time.Clock
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.RiderMission
 import dev.orestegabo.sequorider.model.RiderIncident
@@ -58,7 +59,7 @@ open class FakeRiderMissionRepository(
         updateMission(missionId) {
             check(availableForOffers && it.status == MissionStatus.OFFERED_TO_COURIER)
             check(offerAttempt == null || it.offerAttempt == offerAttempt)
-            it.copy(status = MissionStatus.ACCEPTED_BY_COURIER, acceptedAt = "local-demo", offerAttempt = null,
+            it.copy(status = MissionStatus.ACCEPTED_BY_COURIER, acceptedAt = Clock.System.now().toString(), offerAttempt = null,
                 offerMap = null, offerExpiresAt = null, offerTiming = null, offerFareCfa = null)
         }
 
@@ -96,7 +97,7 @@ open class FakeRiderMissionRepository(
             require(expectedAssignmentAt == null || expectedAssignmentAt == (mission.acceptedAt ?: mission.assignedAt))
             mission.copy(
                 status = MissionStatus.PICKED_UP_FROM_SELLER,
-                pickupAt = "local-demo",
+                pickupAt = Clock.System.now().toString(),
                 pickupStops = mission.pickupStops.map { it.copy(completed = true) },
                 routeStops = mission.routeStops.mapIndexed { index, stop -> if (index == 0) stop.copy(completed = true) else stop },
             )
@@ -109,7 +110,7 @@ open class FakeRiderMissionRepository(
         updateMission(missionId) { mission ->
             mission.copy(
                 status = MissionStatus.DELIVERED_TO_CUSTOMER,
-                deliveredAt = "local-demo",
+                deliveredAt = Clock.System.now().toString(),
                 dropoffStop = mission.dropoffStop.copy(completed = true),
                 routeStops = mission.routeStops.mapIndexed { index, stop -> if (index == mission.routeStops.lastIndex) stop.copy(completed = true) else stop },
             )
@@ -119,7 +120,7 @@ open class FakeRiderMissionRepository(
         updateMission(missionId) { mission ->
             mission.copy(
                 status = MissionStatus.DEPOSITED_AT_RELAY,
-                relayDepositedAt = "local-demo",
+                relayDepositedAt = Clock.System.now().toString(),
                 dropoffStop = mission.dropoffStop.copy(completed = true),
                 routeStops = mission.routeStops.mapIndexed { index, stop -> if (index == mission.routeStops.lastIndex) stop.copy(completed = true) else stop },
             )

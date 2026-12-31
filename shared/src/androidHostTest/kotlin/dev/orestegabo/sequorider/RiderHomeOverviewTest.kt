@@ -49,7 +49,14 @@ class RiderHomeOverviewTest {
         assertNull(unavailable.metrics.completedMissions)
         assertNull(unavailable.metrics.earningsCfa)
 
-        val salaried = riderHomeOverview(emptyList(), true, DemoRiderData.payoutSummary.copy(payable = false, availableCfa = 0), emptyList(), now)
+        val salariedSummary = DemoRiderData.payoutSummary.copy(
+            payable = false,
+            availableCfa = 0,
+            historyCount = 0,
+            earnedTotalCfa = null,
+            settledMissionCount = null,
+        )
+        val salaried = riderHomeOverview(emptyList(), true, salariedSummary, emptyList(), now)
         assertEquals(0, salaried.metrics.completedMissions)
         assertNull(salaried.metrics.earningsCfa)
     }
