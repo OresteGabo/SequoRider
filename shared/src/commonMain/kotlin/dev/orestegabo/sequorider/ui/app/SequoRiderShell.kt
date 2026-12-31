@@ -2265,9 +2265,6 @@ fun SequoRiderShell(
                                     Text(appText(RiderText.RoadsideSos), color = colors.error)
                                 }
                             }
-                            if (!keyboardVisible && !showOfferLayout && useLocalDemo && currentSection != RiderSection.Account) {
-                                TextButton(onClick = ::exitAccount) { Text(appText(RiderText.ExitDemo)) }
-                            }
                         }
                     }
                 }
@@ -2518,7 +2515,7 @@ fun SequoRiderShell(
                             onOpenInbox = ::openNotifications,
                             onNotificationsRefresh = { refreshNotifications() },
                             onNotificationPreferenceChange = ::saveNotificationPreference,
-                            exitLabel = if (useLocalDemo) RiderText.ExitDemo else RiderText.SignOut,
+                            exitLabel = if (useLocalDemo) RiderText.ExitPreview else RiderText.SignOut,
                             onExitAccount = ::exitAccount,
                             exitEnabled = useLocalDemo || !authLoading,
                             modifier = Modifier.fillMaxSize(),

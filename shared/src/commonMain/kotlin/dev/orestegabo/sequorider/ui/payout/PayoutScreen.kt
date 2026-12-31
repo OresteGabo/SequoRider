@@ -100,12 +100,12 @@ fun PayoutScreen(
     var sheet by remember { mutableStateOf<EarningsSheet?>(null) }
     val actual = summary.takeUnless { isLoading || isOffline || readFailed || accessDenied }
     val retry = if (isOffline || readFailed || accessDenied) onRetry else onRefresh
+    val showRefresh = actual == null && !isLoading
     val readStatus = when {
         accessDenied -> RiderText.PayoutAccessDenied
         isLoading -> RiderText.PayoutLoading
         isOffline -> RiderText.PayoutNoConnection
         readFailed -> RiderText.PayoutOffline
-        actual == null -> RiderText.NotAvailableYet
         else -> null
     }
     val records = remember(actual != null, history) {
@@ -135,12 +135,9 @@ fun PayoutScreen(
                 contentPadding = PaddingValues(horizontal = SequoDesign.ScreenGutter, vertical = SequoDesign.SectionGap),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (readStatus != null || isDemo || availabilityWriteFailed) {
+                if (readStatus != null || showRefresh || availabilityWriteFailed) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (isDemo) {
-                                Text(appText(RiderText.PayoutLocalDemo), style = MaterialTheme.typography.labelLarge)
-                            }
                             if (readStatus != null) {
                                 Text(
                                     appText(readStatus),
@@ -148,10 +145,10 @@ fun PayoutScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (readFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                if (!isLoading) {
-                                    TextButton(onClick = retry) {
-                                        Text(appText(if (readFailed) RiderText.Retry else RiderText.Refresh))
-                                    }
+                            }
+                            if (showRefresh) {
+                                TextButton(onClick = retry) {
+                                    Text(appText(if (readFailed) RiderText.Retry else RiderText.Refresh))
                                 }
                             }
                             if (availabilityWriteFailed) {
@@ -405,10 +402,12 @@ private fun BalanceDetails(
         ) {
             EarningsSheetHeader(earningsText("Balance details", "Détail du solde"), onDismiss)
             if (amountsVisible) {
-                RiderKeyValueRow(
-                    appText(if (summary.payable) RiderText.RecordedEarnings else RiderText.HistoricalIndependentEarnings),
-                    summary.earnedTotalCfa?.toLong()?.earningsCfa() ?: appText(RiderText.NotAvailableYet),
-                )
+                summary.earnedTotalCfa?.let {
+                    RiderKeyValueRow(
+                        appText(if (summary.payable) RiderText.RecordedEarnings else RiderText.HistoricalIndependentEarnings),
+                        it.toLong().earningsCfa(),
+                    )
+                }
                 summary.settledMissionCount?.let {
                     RiderKeyValueRow(appText(RiderText.MissionsWithRecordedPay), it.toString())
                 }
@@ -421,10 +420,10 @@ private fun BalanceDetails(
             summary.unverifiedTransferCfa?.takeIf { it > 0 }?.let {
                 RiderKeyValueRow(appText(RiderText.UnverifiedTransfers), it.toLong().earningsCfa())
             }
-            val transferMessage = when {
-                isDemo -> RiderText.PayoutLocalDemo
-                summary.transferStatus == "NOT_INTEGRATED" -> RiderText.TransferNotIntegrated
-                else -> RiderText.TransferVerificationUnavailable
+            val transferMessage = if (isDemo || summary.transferStatus == "NOT_INTEGRATED") {
+                RiderText.TransferNotIntegrated
+            } else {
+                RiderText.TransferVerificationUnavailable
             }
             Text(
                 appText(transferMessage),
@@ -501,7 +500,7 @@ private fun EarningsLedgerRow(record: PayoutHistoryItem, mission: RiderHistoryEn
         reference != null && referenceType == RiderText.MissionCode ->
             "${earningsText("Trip", "Course")} ${reference}"
         reference != null -> reference
-        else -> appText(referenceType)
+        else -> earningsText("Ledger entry", "Écriture de gains")
     }
     val timestamp = parseRiderHistoryInstant(record.createdAt)
     val date = when {

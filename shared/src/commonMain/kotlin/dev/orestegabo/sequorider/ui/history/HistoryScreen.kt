@@ -127,7 +127,6 @@ fun HistoryScreen(
         isLoading -> RiderText.LoadingMissions
         isOffline && entries.isNotEmpty() -> RiderText.LastConfirmedMissions
         isOffline -> RiderText.OfflineMissions
-        localMode -> RiderText.HistoryLocalDemo
         else -> null
     }
     val refresh = if (readFailed) onRetry else onRefresh

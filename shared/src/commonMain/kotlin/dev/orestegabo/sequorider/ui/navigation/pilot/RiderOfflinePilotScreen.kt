@@ -181,8 +181,8 @@ private fun LomePilotContent(bundle: LomePilotBundle, largerGuidanceText: Boolea
                 if (hasSamplePins) {
                     Text(
                         pilotText(
-                            "Public test pins are checked against the map. Confirm actual pickup and delivery points before a field trial.",
-                            "Les repères publics de test ont été vérifiés sur la carte. Confirmez les lieux réels avant un essai sur le terrain.",
+                            "These are the default pins. Confirm your pickup and delivery points before starting.",
+                            "Ces repères sont proposés par défaut. Confirmez vos points de collecte et de livraison avant de partir.",
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
@@ -193,7 +193,7 @@ private fun LomePilotContent(bundle: LomePilotBundle, largerGuidanceText: Boolea
                         pickup = bundle.demoPins[0]
                         dropoff = bundle.demoPins[1]
                         nextStop = PilotStop.Pickup
-                    }) { Text(pilotText("Restore public test pins", "Rétablir les repères publics de test")) }
+                    }) { Text(pilotText("Restore default pins", "Rétablir les repères par défaut")) }
                 }
                 Text(
                     pilotText("Map data", "Données cartographiques") + " · " + bundle.dataTimestamp.take(10),

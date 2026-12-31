@@ -229,7 +229,6 @@ private fun RiderAuthAlternatives(
     fixtureAccounts: List<DevelopmentRiderAccount>,
     onFixtureLogin: (String) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     TestAccountLoginEntry(
         available = testAccountsAvailable,
         onSignIn = onTestAccountLogin,
@@ -244,7 +243,7 @@ private fun RiderAuthAlternatives(
                 contentDescription = null,
                 modifier = Modifier.padding(end = 8.dp).size(24.dp),
             )
-            Text(appText(RiderText.ContinueLocalDemo))
+            Text(appText(RiderText.ExploreRider))
         }
     }
     if (onOpenOfflinePilot != null) {
@@ -254,16 +253,9 @@ private fun RiderAuthAlternatives(
     }
     if (fixtureAccounts.isNotEmpty()) {
         Text(
-            text = appText(RiderText.LocalFixtureAccounts),
+            text = appText(RiderText.AvailableAccounts),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            text = appText(RiderText.LocalFixtureDetail),
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )

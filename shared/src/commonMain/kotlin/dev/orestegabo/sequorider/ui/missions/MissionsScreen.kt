@@ -162,12 +162,8 @@ internal fun MissionsScreen(
             if (empty) {
                 item {
                     EmptyCoursesState(
-                        availabilityHint = when {
-                            localMode -> RiderText.NoServerActions
-                            restrictedWorkStatus != null -> restrictedWorkStatus
-                            workAvailability == null -> RiderText.WorkAvailabilityUnknown
-                            else -> null
-                        },
+                        availabilityHint = restrictedWorkStatus
+                            ?: RiderText.WorkAvailabilityUnknown.takeIf { !localMode && workAvailability == null },
                         onHome = onHome,
                     )
                 }
@@ -181,8 +177,9 @@ internal fun MissionsScreen(
                                 modifier = Modifier.semantics { heading() },
                                 style = MaterialTheme.typography.titleMedium,
                             )
-                            val note = if (localMode) RiderText.NoServerActions else restrictedWorkStatus
-                            note?.let { Text(appText(it), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
+                            restrictedWorkStatus?.let {
+                                Text(appText(it), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            }
                         }
                         IconButton(onClick = onRefresh, enabled = !isLoading) {
                             Icon(RiderSettingsIcons.Refresh, contentDescription = appText(RiderText.Refresh))
