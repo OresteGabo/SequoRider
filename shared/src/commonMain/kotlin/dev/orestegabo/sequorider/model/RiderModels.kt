@@ -155,6 +155,7 @@ data class RiderMission(
     val offerTiming: RiderOfferTiming? = null,
     val offerFareCfa: Int? = null,
     val operationsSupportPhone: String? = null,
+    val relayDepositReceipt: RiderRelayDepositReceipt? = null,
 ) {
     val displayReference: String get() = publicReference?.takeIf(String::isNotBlank) ?: code
     val displayOrderReference: String get() = orderReference?.takeIf(String::isNotBlank) ?: orderId
@@ -171,6 +172,13 @@ data class RiderConsolidationReceipt(
     val packageReference: String?,
     val awaitingOperationsReceipt: Boolean,
 )
+
+data class RiderRelayDepositReceipt(val address: String?, val lockerCode: String?)
+
+internal fun RiderMission.hasRecordedRelayDeposit(): Boolean =
+    destinationType == MissionDestinationType.RELAY_POINT && !relayDepositedAt.isNullOrBlank() &&
+        (status == MissionStatus.DEPOSITED_AT_RELAY || status == MissionStatus.RELEASED_BY_RELAY) &&
+        incident?.awaitingOperations != true
 
 data class RiderStopLocation(
     val address: String,

@@ -142,6 +142,7 @@ import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.model.RiderWorkAvailability
 import dev.orestegabo.sequorider.model.RiderWorkBlockReason
 import dev.orestegabo.sequorider.model.isInProgress
+import dev.orestegabo.sequorider.model.hasRecordedRelayDeposit
 import dev.orestegabo.sequorider.ui.chrome.RiderBottomBar
 import dev.orestegabo.sequorider.ui.chrome.RiderBottomBarAppearance
 import dev.orestegabo.sequorider.ui.chrome.RiderHomeTopBar
@@ -2189,6 +2190,10 @@ fun SequoRiderShell(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        val relayDepositRoute = currentSection == RiderSection.ActiveRoute && (detailMission ?: detailSummary)?.let {
+            it.hasRecordedRelayDeposit() || (it.status == MissionStatus.PICKED_UP_FROM_SELLER &&
+                it.destinationType == MissionDestinationType.RELAY_POINT && it.incident?.awaitingOperations != true)
+        } == true
         Scaffold(
             modifier = modifier.fillMaxSize().background(colors.background)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
@@ -2249,7 +2254,11 @@ fun SequoRiderShell(
                         )
                     } else {
                         RiderTopBar(
-                            sectionTitle = if (showOfferLayout) appText(RiderText.OfferNewTitle) else currentSection.label(),
+                            sectionTitle = when {
+                                showOfferLayout -> appText(RiderText.OfferNewTitle)
+                                relayDepositRoute -> appText(RiderText.RelayRouteDetailsTitle)
+                                else -> currentSection.label()
+                            },
                             onBack = goBack.takeIf { backDestination != null },
                             backLabel = when (backDestination) {
                                 RiderSection.Home -> RiderText.BackToHome
@@ -2277,14 +2286,8 @@ fun SequoRiderShell(
                     val appearance = when {
                         currentSection == RiderSection.Home -> RiderBottomBarAppearance.Home
                         confirmedDecline != null -> RiderBottomBarAppearance.Offers
-                        currentSection == RiderSection.ActiveRoute -> {
-                            val relayDeposit = detailMission?.let {
-                                it.status == MissionStatus.PICKED_UP_FROM_SELLER &&
-                                    it.destinationType == MissionDestinationType.RELAY_POINT &&
-                                    it.incident?.awaitingOperations != true
-                            } == true
-                            if (relayDeposit) RiderBottomBarAppearance.RelayDeposit else RiderBottomBarAppearance.SectionPill
-                        }
+                        relayDepositRoute -> RiderBottomBarAppearance.Sequo
+                        currentSection == RiderSection.ActiveRoute -> RiderBottomBarAppearance.SectionPill
                         currentSection == RiderSection.History -> RiderBottomBarAppearance.SectionPill
                         viewingCourses || viewingPayout || viewingProfile -> RiderBottomBarAppearance.Workspace
                         else -> RiderBottomBarAppearance.Standard
@@ -2473,6 +2476,7 @@ fun SequoRiderShell(
                                 trackedProblem = null
                                 releasedAssignment = null
                                 missionActionStatus = null
+                                if (detailMission?.hasRecordedRelayDeposit() == true) coursesTab = CoursesTab.InProgress
                                 currentSection = RiderSection.Missions
                             },
                             onCancelMission = ::cancelMission,

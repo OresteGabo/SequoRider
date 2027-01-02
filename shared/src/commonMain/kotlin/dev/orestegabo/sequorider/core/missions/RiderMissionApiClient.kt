@@ -18,6 +18,7 @@ import dev.orestegabo.sequorider.model.RiderProblemReason
 import dev.orestegabo.sequorider.model.RiderProblemReceipt
 import dev.orestegabo.sequorider.model.RiderProblemReport
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.model.RiderRelayDepositReceipt
 import dev.orestegabo.sequorider.model.RiderOfferMapPoint
 import dev.orestegabo.sequorider.model.RiderOfferMapPreview
 import dev.orestegabo.sequorider.model.RiderOfferTiming
@@ -355,6 +356,7 @@ private data class DeliveryMissionDto(
     val relayDestination: RelayDestinationDto? = null,
     val relayPointId: String? = null,
     val relayParcelReference: String? = null,
+    val relayDepositReceipt: RelayDepositReceiptDto? = null,
     val consolidationReceipt: ConsolidationReceiptDto? = null,
     val incident: IncidentDto? = null,
     val deliveryOption: DeliveryModeDto? = null,
@@ -449,6 +451,15 @@ private data class DeliveryMissionDto(
             destinationType = destinationType,
             relayPointId = relayPointId?.trim()?.takeIf(String::isNotBlank) ?: relayDestination?.id,
             relayParcelReference = relayParcelReference?.trim()?.takeIf(String::isNotBlank),
+            relayDepositReceipt = relayDepositReceipt?.takeIf {
+                scopedDetail && destinationType == MissionDestinationType.RELAY_POINT && !relayDepositedAt.isNullOrBlank() &&
+                    (status == MissionStatus.DEPOSITED_AT_RELAY || status == MissionStatus.RELEASED_BY_RELAY)
+            }?.let { receipt ->
+                RiderRelayDepositReceipt(
+                    receipt.address?.trim()?.takeIf(String::isNotBlank),
+                    receipt.lockerCode?.trim()?.takeIf(String::isNotBlank),
+                )
+            },
             status = status,
             pickupStops = listOf(pickup),
             dropoffStop = dropoff,
@@ -678,6 +689,9 @@ private data class HomeDestinationDto(
     val latitude: Double? = null,
     val longitude: Double? = null,
 )
+
+@Serializable
+private data class RelayDepositReceiptDto(val address: String? = null, val lockerCode: String? = null)
 
 @Serializable
 private data class RelayDestinationDto(

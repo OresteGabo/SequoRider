@@ -1,5 +1,6 @@
 package dev.orestegabo.sequorider.ui.route
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,6 +36,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -42,6 +46,7 @@ import dev.orestegabo.sequorider.feature.settings.RiderText
 import dev.orestegabo.sequorider.feature.settings.appText
 import dev.orestegabo.sequorider.feature.settings.missionPlaceText
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.ui.chrome.riderClipboardIcon
 import dev.orestegabo.sequorider.ui.missions.RiderMissionIcons
 import dev.orestegabo.sequorider.ui.navigation.withLargerGuidanceText
 import dev.orestegabo.sequorider.ui.missions.missionAccent
@@ -54,14 +59,15 @@ internal fun RelayRouteHeader(reference: String, onRefresh: (() -> Unit)?, enabl
         val compact = maxWidth < 222.dp * LocalDensity.current.fontScale
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(shape = CircleShape, color = colors.surfaceContainerHigh) {
+            Surface(Modifier.weight(1f, fill = false), shape = CircleShape, color = colors.surfaceContainerHigh) {
                 Text(
-                    reference,
+                    "${appText(RiderText.RelayMissionLabel)} · $reference",
                     Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
             if (onRefresh != null) {
@@ -101,8 +107,10 @@ internal fun RelayRouteOverview(mission: RiderMission, largerGuidanceText: Boole
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(11.dp),
         color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        shadowElevation = 2.dp,
     ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
                 Text(
                     appText(RiderText.RelayDeposit).uppercase(),
@@ -110,7 +118,8 @@ internal fun RelayRouteOverview(mission: RiderMission, largerGuidanceText: Boole
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
-            Text(relayName, style = MaterialTheme.typography.titleMedium.withLargerGuidanceText(largerGuidanceText))
+            Text(relayName, style = MaterialTheme.typography.titleMedium.withLargerGuidanceText(largerGuidanceText),
+                fontWeight = FontWeight.Bold)
             if (address != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(RiderMissionIcons.Pin, null, Modifier.size(17.dp), tint = colors.onSurfaceVariant)
@@ -145,21 +154,18 @@ private fun RelayDepositProgress() {
             drawCircle(accent, 3.7.dp.toPx(), to)
         }
         Row(Modifier.fillMaxWidth()) {
-            val collected = appText(RiderText.StatusPickedUp)
-            Text(
-                appText(RiderText.RoutePickupStage),
-                Modifier.weight(1f).semantics { contentDescription = collected },
-                textAlign = TextAlign.Center,
-                color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Text(
-                appText(RiderText.RouteDepositStage),
-                Modifier.weight(1f),
-                textAlign = TextAlign.Center,
-                color = missionAccent(),
-                style = MaterialTheme.typography.labelLarge,
-            )
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(appText(RiderText.RelayPickupStage), color = colors.primary,
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+                Text(appText(RiderText.RelayPickupCompleted), color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(appText(RiderText.RelayDeposit), color = colors.primary,
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge)
+                Text(appText(RiderText.RelayCurrentStage), color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -181,27 +187,38 @@ internal fun RelayDepositFields(
     if (!relayAssigned) {
         Text(appText(RiderText.RelayDepositDestinationChanged), color = colors.onSurfaceVariant)
     }
-    RelayDepositField(
-        value = lockerSlot,
-        onValueChange = onSlotChange,
-        enabled = enabled && relayAssigned,
-        label = RiderText.LockerSlot,
-        placeholder = RiderText.LockerSlotPlaceholder,
-        singleLine = true,
-    )
-    RelayDepositField(
-        value = proof,
-        onValueChange = onProofChange,
-        enabled = enabled && relayAssigned,
-        label = RiderText.RelayHandoffProof,
-        placeholder = RiderText.RelayHandoffProofPlaceholder,
-        singleLine = false,
-    )
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(11.dp),
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            RelayDepositField(
+                value = lockerSlot,
+                onValueChange = onSlotChange,
+                enabled = enabled && relayAssigned,
+                label = RiderText.LockerSlot,
+                placeholder = RiderText.LockerSlotPlaceholder,
+                icon = riderClipboardIcon,
+                singleLine = true,
+            )
+            RelayDepositField(
+                value = proof,
+                onValueChange = onProofChange,
+                enabled = enabled && relayAssigned,
+                label = RiderText.RelayHandoffProof,
+                placeholder = RiderText.RelayHandoffProofPlaceholder,
+                icon = RiderMissionIcons.Message,
+                singleLine = false,
+            )
+        }
+    }
     TextButton(onClick = onReportProblem, enabled = reportEnabled,
         colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(RiderMissionIcons.Warning, contentDescription = null, modifier = Modifier.size(19.dp))
-            Text(appText(RiderText.ReportDeliveryProblem))
+            Text(appText(RiderText.RelayReportDepositProblem), fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -213,11 +230,18 @@ private fun RelayDepositField(
     enabled: Boolean,
     label: RiderText,
     placeholder: RiderText,
+    icon: ImageVector,
     singleLine: Boolean,
 ) {
     val fieldName = appText(label)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(fieldName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.clearAndSetSemantics {})
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(fieldName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f).clearAndSetSemantics {})
+            if (singleLine) Text(appText(RiderText.RelaySlotRequiredHint), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         OutlinedTextField(
             value,
             onValueChange,
@@ -225,6 +249,11 @@ private fun RelayDepositField(
                 .semantics { contentDescription = fieldName },
             enabled = enabled,
             shape = RoundedCornerShape(9.dp),
+            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(19.dp)) },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            ),
             placeholder = { Text(appText(placeholder)) },
             keyboardOptions = KeyboardOptions(imeAction = if (singleLine) ImeAction.Next else ImeAction.Done),
             singleLine = singleLine,

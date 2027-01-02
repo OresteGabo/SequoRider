@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ import dev.orestegabo.sequorider.model.RiderProblemDraft
 import dev.orestegabo.sequorider.model.RiderReleasedAssignment
 import dev.orestegabo.sequorider.model.RiderSection
 import dev.orestegabo.sequorider.model.formatCfa
+import dev.orestegabo.sequorider.model.hasRecordedRelayDeposit
 import dev.orestegabo.sequorider.model.isInProgress
 import dev.orestegabo.sequorider.model.payEstimateCfa
 import dev.orestegabo.sequorider.platform.RiderMapPin
@@ -251,15 +253,30 @@ fun ActiveRouteScreen(
         step == RiderMissionStep.RelayDeposit -> RouteAction(
             label = RiderText.ConfirmDeposit,
             enabled = canEnterRelayProof && lockerSlot.isNotBlank() && relayProof.isNotBlank(),
-            onClick = {
-                val enteredSlot = lockerSlot
-                lockerSlot = ""
-                onConfirmRelayDeposit(currentMission, enteredSlot, relayProof)
-            },
+            onClick = { onConfirmRelayDeposit(currentMission, lockerSlot, relayProof) },
         )
         else -> null
     }
     val actionError = if (actionFailed || actionErrorText != null) actionErrorText ?: RiderText.MissionActionFailed else null
+    if (currentMission.hasRecordedRelayDeposit()) {
+        RouteActionLayout(
+            modifier = modifier,
+            action = onBackToMissions?.let { RouteAction(RiderText.RelayReceiptFinish, true, it) },
+            actionError = actionError,
+            navigation = null,
+            connectionNotice = { RelayReceiptBanner(currentMission.displayReference) },
+            afterAction = onRefresh?.let { refresh -> { RelayReceiptRefresh(refresh, enabled = canRefresh) } },
+            largerGuidanceText = largerGuidanceText,
+        ) {
+            item {
+                RelayDepositReceiptCard(currentMission, detailsOpen, onToggleDetails = { detailsOpen = !detailsOpen }) {
+                    HorizontalDivider()
+                    RouteDetails(currentMission, step)
+                }
+            }
+        }
+        return
+    }
     val homeDelivery = step == RiderMissionStep.HomeDelivery
     if (step == RiderMissionStep.Pickup && problemDialogOpen && !actionsDisabled) {
         RiderPickupProblemReportDialog(
@@ -349,11 +366,22 @@ fun ActiveRouteScreen(
         modifier = modifier,
         action = primaryAction,
         actionError = actionError,
-        navigation = navigation,
+        // Keep the relay form as the first scroll item even when the keyboard resizes the route.
+        navigation = navigation.takeUnless { relayDeposit },
         connectionNotice = offlineRoute?.takeIf { offlineSnapshot != null }?.let { state ->
             { OfflineRiderRouteNotice(state, Modifier.padding(horizontal = SequoDesign.ScreenGutter, vertical = 6.dp)) }
         },
-        afterAction = reportDeliveryProblem,
+        afterAction = if (relayDeposit) {
+            {
+                Text(
+                    appText(RiderText.RelayDepositCustomerPickup),
+                    Modifier.fillMaxWidth().padding(top = 5.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else reportDeliveryProblem,
         largerGuidanceText = largerGuidanceText,
     ) {
         if (offlineRoute?.hasPendingAction == true) item {
@@ -367,11 +395,7 @@ fun ActiveRouteScreen(
                         operatorPickup || relayDeposit -> 13.dp
                         else -> SequoDesign.CardPadding
                     }),
-                    verticalArrangement = Arrangement.spacedBy(when {
-                        relayDeposit -> 7.dp
-                        operatorPickup -> 8.dp
-                        else -> 10.dp
-                    }),
+                    verticalArrangement = Arrangement.spacedBy(if (operatorPickup) 8.dp else 10.dp),
                 ) {
                     if (pickupOverview) {
                         PickupRouteHeader(currentMission, compactPickup, onRefresh, canRefresh)
@@ -431,7 +455,13 @@ fun ActiveRouteScreen(
                     }
 
                     if (step != RiderMissionStep.ReadOnly && !homeDelivery) HorizontalDivider()
-                    if (relayDeposit || currentMission.status == MissionStatus.DEPOSITED_AT_RELAY) {
+                    if (relayDeposit) {
+                        RiderKeyValueRow(
+                            appText(RiderText.PickupPackageReference),
+                            currentMission.relayParcelReference ?: currentMission.merchantSubOrderReference?.takeIf(String::isNotBlank)
+                                ?: appText(RiderText.RouteReferencePending),
+                        )
+                    } else if (currentMission.status == MissionStatus.DEPOSITED_AT_RELAY) {
                         RiderKeyValueRow(
                             appText(RiderText.PickupPackageReference),
                             currentMission.relayParcelReference ?: currentMission.merchantSubOrderReference?.takeIf(String::isNotBlank)
@@ -572,7 +602,10 @@ fun ActiveRouteScreen(
                                     Text(appText(if (detailsOpen) RiderText.RouteHideDetails else RiderText.RouteShowDetails))
                                 }
                             }
-                            if (detailsOpen) detailsContent()
+                            if (detailsOpen) {
+                                detailsContent()
+                                if (relayDeposit) navigation?.invoke(220.dp)
+                            }
                         }
                     }
                 }
@@ -663,6 +696,7 @@ private fun RouteActionContent(action: RouteAction, actionError: RiderText?, mod
         val icon = when (action.label) {
             RiderText.ConfirmMerchantPickup -> RiderMissionIcons.Check
             RiderText.ConfirmDeposit -> RiderMissionIcons.Check
+            RiderText.RelayReceiptFinish -> RiderMissionIcons.Check
             RiderText.CheckPickupConfirmation -> RiderMissionIcons.Check
             RiderText.Refresh -> RiderSettingsIcons.Refresh
             else -> null

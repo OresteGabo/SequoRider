@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -42,7 +43,7 @@ internal enum class RiderBottomBarAppearance {
     Offers,
     Workspace,
     SectionPill,
-    RelayDeposit,
+    Sequo,
 }
 
 private val primaryRiderSections = listOf(
@@ -62,6 +63,7 @@ internal fun RiderBottomBar(
     val colors = MaterialTheme.colorScheme
     val standard = appearance == RiderBottomBarAppearance.Standard
     val homeStyle = appearance == RiderBottomBarAppearance.Home
+    val sequoStyle = appearance == RiderBottomBarAppearance.Sequo
     val selectedSection = when (currentSection) {
         RiderSection.ActiveRoute, RiderSection.History -> RiderSection.Missions
         else -> currentSection
@@ -76,13 +78,13 @@ internal fun RiderBottomBar(
     ) {
         Column {
             if (!standard) {
-                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
+                HorizontalDivider(color = if (sequoStyle) colors.outlineVariant else colors.outlineVariant.copy(alpha = 0.6f))
             }
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val navPadding = 6.dp
                 val tabPadding = 2.dp
                 val standardLabels = primaryRiderSections.map { it.navigationLabel(compact = false) }
-                val labelStyle = if (standard) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
+                val labelStyle = if (standard || sequoStyle) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
                 val textMeasurer = rememberTextMeasurer()
                 val labelWidthPx = with(LocalDensity.current) {
                     ((maxWidth - navPadding * 2) / primaryRiderSections.size - tabPadding * 2).roundToPx()
@@ -97,27 +99,35 @@ internal fun RiderBottomBar(
                 }
                 Row(
                     Modifier.fillMaxWidth().selectableGroup()
-                        .padding(horizontal = navPadding, vertical = if (standard) 8.dp else 0.dp),
+                        .padding(horizontal = navPadding, vertical = if (sequoStyle) 5.dp else if (standard) 8.dp else 0.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
                     primaryRiderSections.forEachIndexed { index, section ->
                         val selected = section == selectedSection
                         val ink = if (selected) colors.primary else colors.onSurfaceVariant
                         val label = if (compactLabels) section.navigationLabel(compact = true) else standardLabels[index]
                         Column(
-                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(if (sequoStyle) 14.dp else 16.dp))
                                 .selectable(selected, role = Role.Tab, onClick = { onSectionSelected(section) })
-                                .heightIn(min = SequoDesign.ControlHeight)
-                                .padding(horizontal = tabPadding, vertical = if (standard) 4.dp else 0.dp),
+                                .heightIn(min = if (sequoStyle) 52.dp else SequoDesign.ControlHeight)
+                                .padding(horizontal = tabPadding, vertical = if (sequoStyle) 3.dp else if (standard) 4.dp else 0.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Surface(
                                 modifier = Modifier
-                                    .padding(top = if (standard) 0.dp else 10.dp)
-                                    .size(width = if (standard) 52.dp else 56.dp, height = if (standard) 30.dp else 32.dp),
-                                shape = RoundedCornerShape(if (standard) 12.dp else 14.dp),
-                                color = if (selected && usesPill) colors.primaryContainer else colors.surface,
-                                contentColor = ink,
+                                    .padding(top = if (standard || sequoStyle) 0.dp else 10.dp)
+                                    .size(
+                                        width = if (sequoStyle) 48.dp else if (standard) 52.dp else 56.dp,
+                                        height = if (sequoStyle) 28.dp else if (standard) 30.dp else 32.dp,
+                                    ),
+                                shape = RoundedCornerShape(if (sequoStyle) 10.dp else if (standard) 12.dp else 14.dp),
+                                color = when {
+                                    sequoStyle -> if (selected) colors.primary else Color.Transparent
+                                    selected && usesPill -> colors.primaryContainer
+                                    else -> colors.surface
+                                },
+                                contentColor = if (sequoStyle && selected) colors.onPrimary else ink,
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     val icon = when {
@@ -129,18 +139,18 @@ internal fun RiderBottomBar(
                                         selected && !usesPill && section == RiderSection.Missions -> riderSolidParcelIcon
                                         else -> section.navigationIcon()
                                     }
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(if (standard) 22.dp else 24.dp))
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(if (sequoStyle) 21.dp else if (standard) 22.dp else 24.dp))
                                 }
                             }
                             Text(
                                 text = label,
-                                modifier = Modifier.padding(bottom = if (standard) 0.dp else 8.dp)
+                                modifier = Modifier.padding(bottom = if (standard || sequoStyle) 0.dp else 8.dp)
                                     .clearAndSetSemantics { contentDescription = standardLabels[index] },
                                 style = labelStyle,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = ink,
                                 textAlign = TextAlign.Center,
-                                maxLines = 1,
+                                maxLines = if (sequoStyle) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }

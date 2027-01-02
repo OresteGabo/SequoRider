@@ -4,6 +4,7 @@ import dev.orestegabo.sequorider.model.DemoRiderData
 import kotlin.time.Clock
 import dev.orestegabo.sequorider.model.MissionStatus
 import dev.orestegabo.sequorider.model.RiderMission
+import dev.orestegabo.sequorider.model.RiderRelayDepositReceipt
 import dev.orestegabo.sequorider.model.RiderIncident
 import dev.orestegabo.sequorider.model.RiderIncidentAction
 import dev.orestegabo.sequorider.model.RiderParcelHolder
@@ -121,6 +122,7 @@ open class FakeRiderMissionRepository(
             mission.copy(
                 status = MissionStatus.DEPOSITED_AT_RELAY,
                 relayDepositedAt = Clock.System.now().toString(),
+                relayDepositReceipt = RiderRelayDepositReceipt(mission.currentStop?.address, lockerCode?.trim()),
                 dropoffStop = mission.dropoffStop.copy(completed = true),
                 routeStops = mission.routeStops.mapIndexed { index, stop -> if (index == mission.routeStops.lastIndex) stop.copy(completed = true) else stop },
             )
