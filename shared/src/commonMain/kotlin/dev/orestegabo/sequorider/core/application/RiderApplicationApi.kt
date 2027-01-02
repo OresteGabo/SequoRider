@@ -84,6 +84,8 @@ internal data class RiderApplicationRequest(
     val displayName: String,
     val vehicleType: String,
     val acknowledged: Boolean,
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 @Serializable
@@ -100,6 +102,8 @@ internal data class RiderApplicationResponse(
     val verificationSites: List<RiderVerificationSite> = emptyList(),
     val verification: RiderVerification? = null,
     val displayName: String? = null,
+    val firstName: String? = null,
+    val lastName: String? = null,
 )
 
 @Serializable

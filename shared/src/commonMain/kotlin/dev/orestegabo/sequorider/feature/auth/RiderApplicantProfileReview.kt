@@ -72,8 +72,13 @@ internal fun RiderApplicantReview(
             )
         }
         ApplicantPanel {
-            ApplicantReviewField(applicantText("Full name", "Nom complet")) {
-                ApplicantReviewValue(draft.displayName)
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                ApplicantReviewField(applicantText("First name", "Prénom"), Modifier.weight(1f)) {
+                    ApplicantReviewValue(draft.firstName)
+                }
+                ApplicantReviewField(applicantText("Last name", "Nom"), Modifier.weight(1f)) {
+                    ApplicantReviewValue(draft.lastName)
+                }
             }
             HorizontalDivider(color = colors.outlineVariant)
             ApplicantReviewField(applicantText("Vehicle", "Véhicule")) {
@@ -173,8 +178,8 @@ private fun ApplicantReviewProgress() {
 }
 
 @Composable
-private fun ApplicantReviewField(label: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun ApplicantReviewField(label: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         content()
     }

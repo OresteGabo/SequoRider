@@ -63,19 +63,31 @@ class RiderSessionRenewalTest {
                 assertEquals("Bearer google-access", request.headers[HttpHeaders.Authorization])
                 if (request.method == HttpMethod.Post) {
                     assertEquals(
-                        Json.parseToJsonElement("""{"displayName":"Test Rider","vehicleType":"Moto","acknowledged":true}"""),
+                        Json.parseToJsonElement("""
+                            {"displayName":"Kossi Amegah","firstName":"Kossi","lastName":"Amegah","vehicleType":"Moto","acknowledged":true}
+                        """.trimIndent()),
                         Json.parseToJsonElement((request.body as TextContent).text),
                     )
                     submitted = true
                 }
                 val state = if (submitted) "PENDING" else "NEW"
-                respond("""{"state":"$state","contactAvailable":true,"canAccessRiderWorkspace":false}""",
+                val names = if (request.method == HttpMethod.Post)
+                    ""","displayName":"Kossi Amegah","firstName":"Kossi","lastName":"Amegah"""" else ""
+                respond("""{"state":"$state","contactAvailable":true,"canAccessRiderWorkspace":false$names}""",
                     headers = headersOf(HttpHeaders.ContentType, "application/json"))
             }.use { client ->
                 val api = RiderApplicationApi(BaseUrl, client)
                 assertEquals("NEW", api.status().state)
-                val response = api.submit(RiderApplicationRequest("Test Rider", "Moto", true))
+                val response = api.submit(RiderApplicationRequest(
+                    displayName = "Kossi Amegah",
+                    vehicleType = "Moto",
+                    acknowledged = true,
+                    firstName = "Kossi",
+                    lastName = "Amegah",
+                ))
                 assertEquals("PENDING", response.state)
+                assertEquals("Kossi", response.firstName)
+                assertEquals("Amegah", response.lastName)
                 assertFalse(response.canAccessRiderWorkspace)
                 assertEquals("PENDING", api.status().state)
             }

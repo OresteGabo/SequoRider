@@ -66,7 +66,8 @@ private const val NameLimit = 160
 
 @Composable
 internal fun RiderApplicantForm(
-    initialName: String?,
+    initialFirstName: String?,
+    initialLastName: String?,
     accountContacts: List<String>,
     busy: Boolean,
     isSubmitting: Boolean,
@@ -79,17 +80,19 @@ internal fun RiderApplicantForm(
     onLanguageChange: (AppLanguage) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var name by rememberSaveable { mutableStateOf(initialName.orEmpty()) }
+    var firstName by rememberSaveable { mutableStateOf(initialFirstName.orEmpty()) }
+    var lastName by rememberSaveable { mutableStateOf(initialLastName.orEmpty()) }
     var vehicle by rememberSaveable { mutableStateOf<RiderApplicantVehicle?>(null) }
     var acknowledged by rememberSaveable { mutableStateOf(false) }
     var reviewing by rememberSaveable { mutableStateOf(false) }
     var confirmExit by rememberSaveable { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
-    val trimmedName = name.trim()
-    val nameTooLong = trimmedName.length > NameLimit
-    val draft = vehicle?.takeIf { trimmedName.isNotEmpty() && !nameTooLong }?.let {
-        RiderApplicantDraft(trimmedName, it, acknowledged)
+    val trimmedFirstName = firstName.trim()
+    val trimmedLastName = lastName.trim()
+    val nameTooLong = trimmedFirstName.length + trimmedLastName.length + 1 > NameLimit
+    val draft = vehicle?.takeIf { trimmedFirstName.isNotEmpty() && trimmedLastName.isNotEmpty() && !nameTooLong }?.let {
+        RiderApplicantDraft(trimmedFirstName, trimmedLastName, it, acknowledged)
     }
 
     val requestExit = {
@@ -142,20 +145,42 @@ internal fun RiderApplicantForm(
                 }
                 ApplicantSteps()
                 ApplicantServiceArea()
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy,
-                    label = { Text(applicantText("Full name", "Nom complet")) },
-                    shape = MaterialTheme.shapes.medium,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
-                    isError = nameTooLong,
-                    supportingText = if (nameTooLong) {
-                        { Text(applicantText("Use at most $NameLimit characters.", "$NameLimit caractères maximum.")) }
-                    } else null,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        OutlinedTextField(
+                            value = firstName,
+                            onValueChange = { firstName = it.take(NameLimit) },
+                            modifier = Modifier.weight(1f),
+                            enabled = !busy,
+                            label = { Text(applicantText("First name", "Prénom")) },
+                            shape = MaterialTheme.shapes.medium,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Next),
+                            isError = nameTooLong,
+                        )
+                        OutlinedTextField(
+                            value = lastName,
+                            onValueChange = { lastName = it.take(NameLimit) },
+                            modifier = Modifier.weight(1f),
+                            enabled = !busy,
+                            label = { Text(applicantText("Last name", "Nom")) },
+                            shape = MaterialTheme.shapes.medium,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                            isError = nameTooLong,
+                        )
+                    }
+                    if (nameTooLong) {
+                        Text(
+                            applicantText(
+                                "Use at most $NameLimit characters for both names together.",
+                                "Limitez le prénom et le nom à $NameLimit caractères au total.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.error,
+                        )
+                    }
+                }
                 ApplicantVehicleSelector(vehicle, !busy) { vehicle = it }
                 RiderApplicantConsent(acknowledged, enabled = !busy) { acknowledged = it }
                 ApplicantNextStep(vehicle)

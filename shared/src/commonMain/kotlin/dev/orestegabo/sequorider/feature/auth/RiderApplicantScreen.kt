@@ -81,15 +81,19 @@ internal data class RiderApplicantProgress(
 )
 
 internal data class RiderApplicantDraft(
-    val displayName: String,
+    val firstName: String,
+    val lastName: String,
     val vehicleType: RiderApplicantVehicle,
     val acknowledged: Boolean,
-)
+) {
+    val displayName: String get() = "$firstName $lastName"
+}
 
 @Composable
 internal fun RiderApplicantScreen(
     accountKey: String,
-    initialName: String?,
+    initialFirstName: String?,
+    initialLastName: String?,
     accountContacts: List<String>,
     status: RiderApplicantProgress?,
     isRefreshing: Boolean,
@@ -184,7 +188,8 @@ internal fun RiderApplicantScreen(
                 }
             } else if (showApplicantForm) {
                 RiderApplicantForm(
-                    initialName = initialName,
+                    initialFirstName = initialFirstName,
+                    initialLastName = initialLastName,
                     accountContacts = accountContacts,
                     busy = busy,
                     isSubmitting = isSubmitting,

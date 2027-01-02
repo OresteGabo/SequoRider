@@ -207,6 +207,8 @@ data class CurrentUser(
     val active: Boolean = true,
     val roles: Set<String> = emptySet(),
     val publicReference: String? = null,
+    val firstName: String? = null,
+    val lastName: String? = null,
 ) {
     val displayName: String
         get() = backendDisplayName?.takeIf { it.isNotBlank() }

@@ -444,7 +444,9 @@ fun SequoRiderShell(
         workspaceScope.launch {
             try {
                 val request = RiderApplicationRequest(
-                    displayName = draft.displayName.trim(),
+                    displayName = draft.displayName,
+                    firstName = draft.firstName,
+                    lastName = draft.lastName,
                     vehicleType = draft.vehicleType.name,
                     acknowledged = draft.acknowledged,
                 )
@@ -1721,7 +1723,8 @@ fun SequoRiderShell(
         if (applicantUser != null) {
             RiderApplicantScreen(
                 accountKey = applicantUser.id,
-                initialName = applicantUser.backendDisplayName ?: applicantUser.name,
+                initialFirstName = applicantUser.firstName,
+                initialLastName = applicantUser.lastName,
                 accountContacts = listOfNotNull(applicantUser.email, applicantUser.phoneNumber).filter(String::isNotBlank),
                 status = applicantProgress,
                 isRefreshing = applicantRefreshing,
@@ -2552,7 +2555,8 @@ private fun RiderApplicationResponse.toProgress(): RiderApplicantProgress =
         reviewRequests = reviewRequests,
         verificationSites = verificationSites,
         inPersonVisit = verification?.visit?.takeIf { verification.method == RiderVerificationMethod.IN_PERSON },
-        displayName = displayName,
+        displayName = displayName?.takeIf(String::isNotBlank)
+            ?: listOfNotNull(firstName, lastName).map(String::trim).filter(String::isNotEmpty).joinToString(" ").ifBlank { null },
     )
 
 private fun RiderApplicantProgress.recordsReply(requestId: String): Boolean =
